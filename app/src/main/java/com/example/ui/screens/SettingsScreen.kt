@@ -79,6 +79,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onThemeMode: (ThemeMode) -> Unit,
     onAccent: (AccentOption) -> Unit,
+    onUseDynamicColor: (Boolean) -> Unit,
     onLanguage: (LanguageOption) -> Unit,
     onMaxConcurrent: (Int) -> Unit,
     onWifiOnly: (Boolean) -> Unit,
@@ -144,6 +145,13 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
+                ToggleRow(
+                    label = "${s.dynamicColor}\n${s.dynamicColorDesc}",
+                    checked = settings.useDynamicColor,
+                    onChange = onUseDynamicColor,
+                )
+
+                Spacer(Modifier.height(10.dp))
                 Text(s.accentColor, style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -281,14 +289,14 @@ fun SettingsScreen(
         // Application & Legal
         item {
             SettingsCard(title = s.settingsApp, icon = Icons.Rounded.Info) {
-                InfoLinkRow(Icons.Rounded.Info, s.about, "PulseMedia v1.0.0") {
-                    infoDialog = s.about to "PulseMedia v1.0.0\n\nOriginal multimedia application built with native Android, Jetpack Compose, Material 3, Room SQLite, OkHttp resumable downloader, MediaExtractor/MediaMuxer AAC extraction, background audio service, and native Picture-in-Picture.\n\nNote: This cloud Android builder compiles Kotlin/Compose natively (Rust/Slint/Cargo-NDK is not installed in the build container)."
+                InfoLinkRow(Icons.Rounded.Info, s.about, "PulseMedia v1.1.0") {
+                    infoDialog = s.about to "PulseMedia v1.1.0\n\nModern Material 3 media downloader & studio built natively for Android 17 / One UI 9.0 with Jetpack Compose, Material You Dynamic Colors, translucent Share-to-Download floating window, Room SQLite, resumable HTTPS downloader, native M4A audio extraction, background MediaSession audio, and Picture-in-Picture video."
                 }
                 InfoLinkRow(Icons.Rounded.Description, s.openSourceLicenses, null) {
                     infoDialog = s.openSourceLicenses to "• Jetpack Compose & Material 3 (Apache 2.0)\n• AndroidX Room SQLite (Apache 2.0)\n• OkHttp (Apache 2.0)\n• Coil (Apache 2.0)\n• Kotlin Coroutines (Apache 2.0)\n• Fonts: Space Grotesk, Plus Jakarta Sans, Cairo (SIL OFL)"
                 }
                 InfoLinkRow(Icons.Rounded.Policy, s.privacyPolicy, null) {
-                    infoDialog = s.privacyPolicy to "PulseMedia collects no personal data, includes no analytics or tracking SDKs, and communicates only with URLs you inspect or the public Internet Archive catalog API."
+                    infoDialog = s.privacyPolicy to "PulseMedia collects no personal data, includes no analytics or tracking SDKs, and communicates only with URLs you inspect or documented public media/oEmbed APIs."
                 }
                 InfoLinkRow(Icons.Rounded.Description, s.termsOfUse, null) {
                     infoDialog = s.termsOfUse to "Only download media that you own, have explicit permission to save, or that the provider makes publicly available for download. Never bypass DRM or platform access controls."

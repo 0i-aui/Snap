@@ -43,6 +43,7 @@ class MediaRepository(private val db: AppDatabase) {
         AppSettings(
             themeMode = ThemeMode.fromKey(map["theme_mode"]),
             accentOption = AccentOption.fromKey(map["accent"]),
+            useDynamicColor = map["use_dynamic_color"]?.toBooleanStrictOrNull() ?: true,
             language = LanguageOption.fromCode(map["language"]),
             maxConcurrentDownloads = map["max_concurrent"]?.toIntOrNull()?.coerceIn(1, 4) ?: 2,
             wifiOnlyDownloads = map["wifi_only"]?.toBooleanStrictOrNull() ?: false,

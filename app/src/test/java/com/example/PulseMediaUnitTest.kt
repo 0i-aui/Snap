@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.core.util.Formatters
+import com.example.data.provider.PlatformDetector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,13 +11,31 @@ import org.junit.Test
 class PulseMediaUnitTest {
 
     @Test
-    fun urlValidation_acceptsHttpsAndHttpOnly() {
+    fun urlValidation_acceptsHttpsAndHttpPublicHostsOnly() {
         assertTrue(Formatters.isValidMediaUrl("https://archive.org/download/sample/video.mp4"))
         assertTrue(Formatters.isValidMediaUrl("http://example.com/audio.mp3"))
         assertFalse(Formatters.isValidMediaUrl("file:///etc/passwd"))
         assertFalse(Formatters.isValidMediaUrl("javascript:alert(1)"))
         assertFalse(Formatters.isValidMediaUrl("not a url"))
         assertFalse(Formatters.isValidMediaUrl(""))
+    }
+
+    @Test
+    fun urlValidation_blocksLocalAndPrivateHosts() {
+        assertFalse(Formatters.isValidMediaUrl("http://localhost:8080/video.mp4"))
+        assertFalse(Formatters.isValidMediaUrl("https://127.0.0.1/secret"))
+        assertFalse(Formatters.isValidMediaUrl("http://10.0.0.1/internal"))
+        assertFalse(Formatters.isValidMediaUrl("http://169.254.169.254/latest/meta-data/"))
+        assertFalse(Formatters.isValidMediaUrl("http://192.168.1.1/admin"))
+        assertFalse(Formatters.isValidMediaUrl("http://service.local/stream"))
+        assertFalse(Formatters.isValidMediaUrl("https://[::1]/test"))
+    }
+
+    @Test
+    fun isHttpsUrl_acceptsOnlyHttps() {
+        assertTrue(Formatters.isHttpsUrl("https://archive.org/details/nasa"))
+        assertFalse(Formatters.isHttpsUrl("http://archive.org/details/nasa"))
+        assertFalse(Formatters.isHttpsUrl("ftp://archive.org/file"))
     }
 
     @Test
@@ -29,10 +48,31 @@ class PulseMediaUnitTest {
     }
 
     @Test
-    fun extractFirstUrl_findsEmbeddedLink() {
+    fun extractFirstUrl_findsAndTrimsEmbeddedLink() {
         val found = Formatters.extractFirstUrl("Check this out: https://archive.org/details/nasa_sample!")
-        assertEquals("https://archive.org/details/nasa_sample!", found)
+        assertEquals("https://archive.org/details/nasa_sample", found)
+        val arabic = Formatters.extractFirstUrl("شاهد هذا الفيديو https://www.tiktok.com/@user/video/123، رائع")
+        assertEquals("https://www.tiktok.com/@user/video/123", arabic)
         assertNull(Formatters.extractFirstUrl("just plain text"))
+    }
+
+    @Test
+    fun imageHelpers_detectExtensionsAndMimeTypes() {
+        assertTrue(Formatters.isImageExtension("jpg"))
+        assertTrue(Formatters.isImageExtension("WEBP"))
+        assertTrue(Formatters.isImageExtension("png"))
+        assertFalse(Formatters.isImageExtension("mp4"))
+        assertEquals("image/jpeg", Formatters.guessMimeFromExtension("jpg"))
+        assertEquals("image/webp", Formatters.guessMimeFromExtension("webp"))
+    }
+
+    @Test
+    fun platformDetector_identifiesMajorPlatforms() {
+        assertEquals("tiktok", PlatformDetector.detect("https://vm.tiktok.com/ZMabc123/").id)
+        assertEquals("youtube", PlatformDetector.detect("https://youtu.be/dQw4w9WgXcQ").id)
+        assertEquals("internet_archive", PlatformDetector.detect("https://archive.org/details/nasa").id)
+        assertEquals("instagram", PlatformDetector.detect("https://www.instagram.com/reel/abc/").id)
+        assertEquals("direct", PlatformDetector.detect("https://cdn.example.com/clip.mp4").id)
     }
 
     @Test

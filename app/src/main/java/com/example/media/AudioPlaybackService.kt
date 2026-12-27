@@ -1,5 +1,6 @@
 package com.example.media
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -7,24 +8,54 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 
 class AudioPlaybackService : Service() {
+
+    private var mediaSession: MediaSession? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel(this)
+        mediaSession = MediaSession(this, "PulseMediaSession").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() {
+                    PlaybackBridge.onTogglePlayPause?.invoke()
+                }
+
+                override fun onPause() {
+                    PlaybackBridge.onTogglePlayPause?.invoke()
+                }
+
+                override fun onSkipToNext() {
+                    PlaybackBridge.onNext?.invoke()
+                }
+
+                override fun onSkipToPrevious() {
+                    PlaybackBridge.onPrevious?.invoke()
+                }
+
+                override fun onStop() {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            })
+            isActive = true
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                mediaSession?.isActive = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -42,6 +73,7 @@ class AudioPlaybackService : Service() {
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name)
                 val artist = intent?.getStringExtra(EXTRA_ARTIST) ?: ""
                 val isPlaying = intent?.getBooleanExtra(EXTRA_PLAYING, true) ?: true
+                updateMediaSession(title, artist, isPlaying)
                 val notification = buildNotification(title, artist, isPlaying)
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -61,42 +93,96 @@ class AudioPlaybackService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun buildNotification(title: String, artist: String, isPlaying: Boolean) =
-        NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+    override fun onDestroy() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        mediaSession?.run {
+            isActive = false
+            release()
+        }
+        mediaSession = null
+        super.onDestroy()
+    }
+
+    private fun updateMediaSession(title: String, artist: String, isPlaying: Boolean) {
+        val session = mediaSession ?: return
+        session.isActive = true
+        session.setMetadata(
+            MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist.ifBlank { getString(R.string.app_name) })
+                .build()
+        )
+        val actions = PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_STOP
+        val state = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+        session.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(actions)
+                .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (isPlaying) 1f else 0f)
+                .build()
+        )
+    }
+
+    private fun buildNotification(title: String, artist: String, isPlaying: Boolean): Notification {
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val mediaStyle = Notification.MediaStyle()
+            .setShowActionsInCompactView(0, 1, 2)
+        mediaSession?.sessionToken?.let { mediaStyle.setMediaSession(it) }
+
+        return builder
+            .setSmallIcon(if (isPlaying) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
             .setContentTitle(title)
             .setContentText(artist.ifBlank { getString(R.string.app_name) })
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
-            .setContentIntent(
-                PendingIntent.getActivity(
-                    this,
-                    0,
-                    Intent(this, MainActivity::class.java),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(contentIntent)
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_previous,
+                    getString(R.string.action_prev),
+                    serviceIntent(ACTION_PREV, 1),
+                ).build()
             )
             .addAction(
-                android.R.drawable.ic_media_previous,
-                getString(R.string.action_prev),
-                serviceIntent(ACTION_PREV, 1),
+                Notification.Action.Builder(
+                    if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    getString(R.string.action_play_pause),
+                    serviceIntent(ACTION_TOGGLE, 2),
+                ).build()
             )
             .addAction(
-                if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                getString(R.string.action_play_pause),
-                serviceIntent(ACTION_TOGGLE, 2),
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_next,
+                    getString(R.string.action_next),
+                    serviceIntent(ACTION_NEXT, 3),
+                ).build()
             )
             .addAction(
-                android.R.drawable.ic_media_next,
-                getString(R.string.action_next),
-                serviceIntent(ACTION_NEXT, 3),
+                Notification.Action.Builder(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    getString(R.string.action_stop),
+                    serviceIntent(ACTION_STOP, 4),
+                ).build()
             )
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                getString(R.string.action_stop),
-                serviceIntent(ACTION_STOP, 4),
-            )
+            .setStyle(mediaStyle)
             .build()
+    }
 
     private fun serviceIntent(action: String, reqCode: Int): PendingIntent {
         val intent = Intent(this, AudioPlaybackService::class.java).apply { this.action = action }

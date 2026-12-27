@@ -52,6 +52,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.LinearProgressIndicator
 import com.example.R
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.DownloadStatus
@@ -65,7 +71,15 @@ import com.example.ui.components.LoadingStateBox
 import com.example.ui.components.RemoteMediaCard
 import com.example.ui.components.SectionHeader
 
-private val HOME_CATEGORIES = listOf("All", "Science", "Animation", "Classic", "Tech", "Music", "Classical", "Podcasts")
+private data class QuickSourceShortcut(
+    val labelKey: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val action: QuickSourceAction,
+)
+
+private enum class QuickSourceAction { PASTE_URL, ARCHIVE_VIDEO, ARCHIVE_MUSIC, SCIENCE, ANIMATION, PODCASTS }
+
+private val HOME_CATEGORY_KEYS = listOf("All", "Science", "Animation", "Classic", "Tech", "Music", "Classical", "Podcasts")
 
 @Composable
 fun HomeScreen(
@@ -162,23 +176,23 @@ fun HomeScreen(
             }
         }
 
-        // Interactive Search Bar
+        // Interactive SnapTube-style Search & Paste Link Bar
         item {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .clickable(onClick = onSearchBarClick)
                     .testTag("home_search_bar"),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                        .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -195,6 +209,13 @@ fun HomeScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    IconButton(onClick = onPasteUrlClick) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = s.pasteUrlAction,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
@@ -304,60 +325,184 @@ fun HomeScreen(
             }
         }
 
-        // Quick Downloads Status Strip
+        // Quick Sources Shortcuts (SnapTube-inspired)
         item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable(onClick = onOpenDownloads)
-                    .testTag("home_quick_downloads"),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            val shortcuts = listOf(
+                QuickSourceShortcut(s.pasteUrlAction, Icons.Rounded.Link, QuickSourceAction.PASTE_URL),
+                QuickSourceShortcut(s.videos, Icons.Rounded.Movie, QuickSourceAction.ARCHIVE_VIDEO),
+                QuickSourceShortcut(s.music, Icons.Rounded.Audiotrack, QuickSourceAction.ARCHIVE_MUSIC),
+                QuickSourceShortcut(s.catScience, Icons.Rounded.Public, QuickSourceAction.SCIENCE),
+                QuickSourceShortcut(s.catAnimation, Icons.Rounded.AutoAwesome, QuickSourceAction.ANIMATION),
+                QuickSourceShortcut(s.images, Icons.Rounded.Image, QuickSourceAction.PASTE_URL),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHeader(title = s.platformShortcuts)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+                    items(shortcuts) { sc ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.secondaryContainer),
-                            contentAlignment = Alignment.Center,
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    when (sc.action) {
+                                        QuickSourceAction.PASTE_URL -> onPasteUrlClick()
+                                        QuickSourceAction.ARCHIVE_VIDEO -> onOpenDiscover()
+                                        QuickSourceAction.ARCHIVE_MUSIC -> onOpenMusic()
+                                        QuickSourceAction.SCIENCE -> onCategoryClick("Science")
+                                        QuickSourceAction.ANIMATION -> onCategoryClick("Animation")
+                                        QuickSourceAction.PODCASTS -> onCategoryClick("Podcasts")
+                                    }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(s.quickDownloads, style = MaterialTheme.typography.titleSmall)
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = sc.icon,
+                                    contentDescription = sc.labelKey,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "$activeCount ${s.activeCount} • $doneCount ${s.completedCount}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = sc.labelKey,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
                             )
                         }
                     }
-                    Text(
-                        text = s.seeAll,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
                 }
             }
         }
 
-        // Categories
+        // Quick Downloads Status Strip (with live progress when active)
+        item {
+            val activeDownload = downloads.firstOrNull { it.status == DownloadStatus.DOWNLOADING }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onOpenDownloads)
+                    .testTag("home_quick_downloads"),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activeDownload?.title ?: s.quickDownloads,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "$activeCount ${s.activeCount} • $doneCount ${s.completedCount}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = s.seeAll,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (activeDownload != null) {
+                        LinearProgressIndicator(
+                            progress = { activeDownload.progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Instant Share Floating Window Tip
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = s.shareOverlayTipTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = s.shareOverlayTipBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Localized Categories
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionHeader(title = s.popularCategories)
@@ -365,14 +510,25 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(HOME_CATEGORIES) { cat ->
-                        val isAll = cat == "All"
-                        val selected = (isAll && selectedCategory == null) || selectedCategory == cat
+                    items(HOME_CATEGORY_KEYS) { catKey ->
+                        val isAll = catKey == "All"
+                        val selected = (isAll && selectedCategory == null) || selectedCategory == catKey
+                        val label = when (catKey) {
+                            "All" -> s.catAll
+                            "Science" -> s.catScience
+                            "Animation" -> s.catAnimation
+                            "Classic" -> s.catClassic
+                            "Tech" -> s.catTech
+                            "Music" -> s.catMusic
+                            "Classical" -> s.catClassical
+                            "Podcasts" -> s.catPodcasts
+                            else -> catKey
+                        }
                         FilterChip(
                             selected = selected,
-                            onClick = { onCategoryClick(if (isAll) null else cat) },
-                            label = { Text(cat) },
-                            shape = RoundedCornerShape(12.dp),
+                            onClick = { onCategoryClick(if (isAll) null else catKey) },
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(14.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,

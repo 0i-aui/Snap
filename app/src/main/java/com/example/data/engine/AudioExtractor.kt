@@ -211,20 +211,9 @@ class AudioExtractor(
         val sampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         val channels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
 
-        val decoder = MediaCodec.createDecoderByType(inputMime)
-        decoder.configure(inputFormat, null, null, 0)
-        decoder.start()
-
-        val outputFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1000)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
-        }
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        encoder.configure(outputFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        encoder.start()
-
-        val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var decoder: MediaCodec? = null
+        var encoder: MediaCodec? = null
+        var muxer: MediaMuxer? = null
         var muxerTrack = -1
         var muxerStarted = false
 
@@ -234,7 +223,31 @@ class AudioExtractor(
         var decEos = false
         var encEos = false
 
+        // Retained decoder output buffer when encoder input is unavailable or smaller than chunk
+        var pendingDecOutIdx = -1
+        var pendingDecOffset = 0
+        var pendingDecRemaining = 0
+        var pendingDecPtsUs = 0L
+        var pendingDecFlags = 0
+
         try {
+            decoder = MediaCodec.createDecoderByType(inputMime).apply {
+                configure(inputFormat, null, null, 0)
+                start()
+            }
+
+            val outputFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            }
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
+                configure(outputFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                start()
+            }
+
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
             while (!encEos) {
                 if (currentJob?.isActive != true) throw CancellationException()
 
@@ -253,29 +266,51 @@ class AudioExtractor(
                     }
                 }
 
-                if (!decEos) {
+                // Dequeue next decoded PCM buffer only if no previous buffer is still waiting
+                if (!decEos && pendingDecOutIdx < 0) {
                     val outIdx = decoder.dequeueOutputBuffer(decInfo, 5000)
                     if (outIdx >= 0) {
-                        val decBuf = decoder.getOutputBuffer(outIdx)!!
-                        val encInIdx = encoder.dequeueInputBuffer(5000)
-                        if (encInIdx >= 0) {
-                            val encInBuf = encoder.getInputBuffer(encInIdx)!!
-                            encInBuf.clear()
-                            val chunkSize = decInfo.size.coerceAtMost(encInBuf.remaining())
-                            if (chunkSize > 0) {
-                                val oldLimit = decBuf.limit()
-                                decBuf.position(decInfo.offset)
-                                decBuf.limit(decInfo.offset + chunkSize)
-                                encInBuf.put(decBuf)
-                                decBuf.limit(oldLimit)
-                            }
-                            val flags = if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                                decEos = true
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                            } else 0
-                            encoder.queueInputBuffer(encInIdx, 0, chunkSize, decInfo.presentationTimeUs, flags)
+                        pendingDecOutIdx = outIdx
+                        pendingDecOffset = decInfo.offset
+                        pendingDecRemaining = decInfo.size
+                        pendingDecPtsUs = decInfo.presentationTimeUs
+                        pendingDecFlags = decInfo.flags
+                    }
+                }
+
+                // Feed pending decoded PCM data to encoder without dropping frames
+                if (pendingDecOutIdx >= 0) {
+                    val encInIdx = encoder.dequeueInputBuffer(5000)
+                    if (encInIdx >= 0) {
+                        val decBuf = decoder.getOutputBuffer(pendingDecOutIdx)!!
+                        val encInBuf = encoder.getInputBuffer(encInIdx)!!
+                        encInBuf.clear()
+
+                        val isEosBuffer = (pendingDecFlags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        val chunkSize = pendingDecRemaining.coerceAtMost(encInBuf.remaining())
+                        if (chunkSize > 0) {
+                            val oldLimit = decBuf.limit()
+                            decBuf.position(pendingDecOffset)
+                            decBuf.limit(pendingDecOffset + chunkSize)
+                            encInBuf.put(decBuf)
+                            decBuf.limit(oldLimit)
+                            pendingDecOffset += chunkSize
+                            pendingDecRemaining -= chunkSize
                         }
-                        decoder.releaseOutputBuffer(outIdx, false)
+
+                        val doneWithBuffer = pendingDecRemaining <= 0
+                        val queueFlags = if (doneWithBuffer && isEosBuffer) {
+                            decEos = true
+                            MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                        } else {
+                            0
+                        }
+                        encoder.queueInputBuffer(encInIdx, 0, chunkSize, pendingDecPtsUs, queueFlags)
+
+                        if (doneWithBuffer) {
+                            decoder.releaseOutputBuffer(pendingDecOutIdx, false)
+                            pendingDecOutIdx = -1
+                        }
                     }
                 }
 
@@ -306,10 +341,15 @@ class AudioExtractor(
                 }
             }
         } finally {
-            runCatching { decoder.stop(); decoder.release() }
-            runCatching { encoder.stop(); encoder.release() }
-            if (muxerStarted) runCatching { muxer.stop() }
-            runCatching { muxer.release() }
+            if (pendingDecOutIdx >= 0) {
+                runCatching { decoder?.releaseOutputBuffer(pendingDecOutIdx, false) }
+            }
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
+            if (muxerStarted) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
         }
     }
 

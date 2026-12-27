@@ -3,7 +3,10 @@ package com.example.data.network
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.example.core.util.Formatters
 import okhttp3.OkHttpClient
+import java.io.IOException
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 object SafeHttpClient {
@@ -15,10 +18,33 @@ object SafeHttpClient {
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val url = request.url
+                if (url.scheme != "https" && url.scheme != "http") {
+                    throw IOException("Blocked unsupported URL scheme: ${url.scheme}")
+                }
+                if (!Formatters.isSafePublicHost(url.host)) {
+                    throw IOException("Blocked private or local network host.")
+                }
+                val resolved = chain.connection()?.route()?.socketAddress?.address
+                if (resolved != null && isPrivateAddress(resolved)) {
+                    throw IOException("Blocked connection to non-public IP address.")
+                }
+                chain.proceed(request)
+            }
             .build()
     }
 
-    const val USER_AGENT = "PulseMedia/1.0 (Android; OpenMediaClient)"
+    private fun isPrivateAddress(addr: InetAddress): Boolean {
+        return addr.isLoopbackAddress ||
+            addr.isSiteLocalAddress ||
+            addr.isLinkLocalAddress ||
+            addr.isAnyLocalAddress ||
+            addr.isMulticastAddress
+    }
+
+    const val USER_AGENT = "PulseMedia/1.1 (Android; OpenMediaClient)"
 
     fun isNetworkAvailable(context: Context): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false

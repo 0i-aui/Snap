@@ -1,5 +1,6 @@
 package com.example.data.provider
 
+import com.example.core.model.DetectedPlatform
 import com.example.core.model.MediaFormatOption
 import com.example.core.model.MediaItem
 import com.example.core.model.MediaKind
@@ -22,14 +23,47 @@ interface MediaProvider {
     suspend fun fetchTrending(kind: MediaKind, category: String? = null, limit: Int = 14): Result<List<MediaItem>>
 }
 
+object PlatformDetector {
+    fun detect(rawUrl: String): DetectedPlatform {
+        val host = runCatching {
+            URI(Formatters.normalizeUrl(rawUrl)).host?.lowercase(Locale.US)?.removePrefix("www.").orEmpty()
+        }.getOrDefault("")
+
+        return when {
+            host.contains("archive.org") -> DetectedPlatform("internet_archive", "Internet Archive", false, false)
+            host.contains("tiktok.com") || host == "vm.tiktok.com" || host == "vt.tiktok.com" ->
+                DetectedPlatform("tiktok", "TikTok", true, true)
+            host.contains("youtube.com") || host == "youtu.be" ->
+                DetectedPlatform("youtube", "YouTube", true, true)
+            host.contains("instagram.com") || host == "instagr.am" ->
+                DetectedPlatform("instagram", "Instagram", true, false)
+            host == "x.com" || host.contains("twitter.com") || host == "t.co" ->
+                DetectedPlatform("x", "X (Twitter)", true, false)
+            host.contains("facebook.com") || host == "fb.watch" ->
+                DetectedPlatform("facebook", "Facebook", true, false)
+            host.contains("reddit.com") || host == "redd.it" ->
+                DetectedPlatform("reddit", "Reddit", true, false)
+            host.contains("vimeo.com") ->
+                DetectedPlatform("vimeo", "Vimeo", true, true)
+            host.contains("soundcloud.com") ->
+                DetectedPlatform("soundcloud", "SoundCloud", true, true)
+            host.contains("pinterest.") || host == "pin.it" ->
+                DetectedPlatform("pinterest", "Pinterest", true, false)
+            host.contains("dailymotion.com") || host == "dai.ly" ->
+                DetectedPlatform("dailymotion", "Dailymotion", true, false)
+            else -> DetectedPlatform("direct", host.ifBlank { "Direct URL" }, false, false)
+        }
+    }
+}
+
 /**
- * Direct HTTP/HTTPS media URL provider using real HTTP HEAD & Range inspection.
+ * Direct HTTP/HTTPS media & image URL provider using real HTTP HEAD (with Range GET fallback).
  */
 class DirectUrlProvider : MediaProvider {
     override val info = ProviderInfo(
         id = "direct",
-        name = "Direct Media URL",
-        description = "Any authorized HTTPS direct link to MP4, WebM, MKV, MP3, M4A, OGG, or WAV.",
+        name = "Direct Media & Image URL",
+        description = "Any authorized HTTPS direct link to MP4, WebM, MKV, MP3, M4A, OGG, WAV, JPG, PNG, WebP, or GIF.",
         licenseNote = "User-authorized content only",
         supportsSearch = false,
         supportsCatalog = false,
@@ -41,7 +75,10 @@ class DirectUrlProvider : MediaProvider {
     override suspend fun resolveUrl(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         val normalized = Formatters.normalizeUrl(url)
         if (!Formatters.isValidMediaUrl(normalized)) {
-            return@withContext Result.failure(IllegalArgumentException("Invalid HTTPS/HTTP media URL."))
+            return@withContext Result.failure(IllegalArgumentException("Invalid or blocked HTTPS/HTTP media URL."))
+        }
+        if (!Formatters.isHttpsUrl(normalized)) {
+            return@withContext Result.failure(IllegalArgumentException("Only secure HTTPS links are allowed for privacy and safety."))
         }
 
         try {
@@ -51,76 +88,147 @@ class DirectUrlProvider : MediaProvider {
                 .head()
                 .build()
 
-            val response = SafeHttpClient.client.newCall(headReq).execute()
-            response.use { resp ->
-                if (!resp.isSuccessful && resp.code != 405 && resp.code != 403) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Server returned HTTP ${resp.code} (${resp.message}).")
-                    )
+            var respInfo = probeRequest(headReq)
+            if (respInfo.code == 405 || respInfo.code == 403 || respInfo.contentType.isBlank()) {
+                val rangeReq = Request.Builder()
+                    .url(normalized)
+                    .header("User-Agent", SafeHttpClient.USER_AGENT)
+                    .header("Range", "bytes=0-0")
+                    .get()
+                    .build()
+                runCatching { probeRequest(rangeReq) }.getOrNull()?.let { fallback ->
+                    if (fallback.isOk) respInfo = fallback
                 }
+            }
 
-                val contentType = resp.header("Content-Type")?.substringBefore(";")?.trim()?.lowercase(Locale.US).orEmpty()
-                val contentLength = resp.header("Content-Length")?.toLongOrNull()
-                val acceptRanges = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
-                val disposition = resp.header("Content-Disposition").orEmpty()
-
-                val fileNameFromDisposition = Regex("filename=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
-                    .find(disposition)?.groupValues?.getOrNull(1)
-                val pathSegment = runCatching { URI(normalized).path.substringAfterLast('/') }.getOrNull()
-                val rawName = fileNameFromDisposition?.ifBlank { null } ?: pathSegment?.ifBlank { null } ?: "media_file"
-
-                val extFromName = rawName.substringAfterLast('.', "").lowercase(Locale.US)
-                val ext = when {
-                    extFromName in setOf("mp4", "webm", "mkv", "mov", "mp3", "m4a", "aac", "ogg", "wav", "flac") -> extFromName
-                    contentType.contains("mp4") && contentType.startsWith("video") -> "mp4"
-                    contentType.contains("webm") -> "webm"
-                    contentType.contains("matroska") -> "mkv"
-                    contentType.contains("mpeg") -> "mp3"
-                    contentType.contains("mp4") && contentType.startsWith("audio") -> "m4a"
-                    contentType.contains("ogg") -> "ogg"
-                    contentType.contains("wav") -> "wav"
-                    else -> if (Formatters.isAudioExtension(extFromName)) extFromName else "mp4"
-                }
-
-                val isAudio = contentType.startsWith("audio/") || Formatters.isAudioExtension(ext)
-                val host = runCatching { URI(normalized).host.orEmpty() }.getOrDefault("Direct")
-                val cleanTitle = rawName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
-                    .ifBlank { host }
-
-                val format = MediaFormatOption(
-                    id = "direct_${ext}",
-                    url = normalized,
-                    format = ext.uppercase(Locale.US),
-                    resolution = null,
-                    fileSizeBytes = contentLength?.takeIf { it > 0L },
-                    videoCodec = if (isAudio) null else contentType.ifBlank { null },
-                    audioCodec = if (isAudio) contentType.ifBlank { ext.uppercase(Locale.US) } else null,
-                    frameRate = null,
-                    hasAudio = true,
-                    isAudioOnly = isAudio,
-                    supportsRange = acceptRanges,
+            if (!respInfo.isOk && respInfo.code != 405 && respInfo.code != 403) {
+                return@withContext Result.failure(
+                    IllegalStateException("Server returned HTTP ${respInfo.code} (${respInfo.message}).")
                 )
+            }
 
-                Result.success(
-                    MediaItem(
-                        id = "direct_${normalized.hashCode()}",
-                        title = cleanTitle,
-                        sourceName = host.removePrefix("www."),
-                        sourceId = info.id,
-                        pageUrl = normalized,
-                        thumbnailUrl = null,
-                        durationSec = null,
-                        qualityLabel = if (isAudio) ext.uppercase(Locale.US) else "Direct ${ext.uppercase(Locale.US)}",
-                        kind = if (isAudio) MediaKind.AUDIO else MediaKind.VIDEO,
-                        creator = host.removePrefix("www."),
-                        description = if (contentType.isNotBlank()) "MIME: $contentType" else "Direct downloadable stream",
-                        license = "Authorized Direct URL",
-                        formats = listOf(format),
+            val contentType = respInfo.contentType
+            val contentLength = respInfo.contentLength
+            val acceptRanges = respInfo.acceptRanges
+            val disposition = respInfo.disposition
+
+            val fileNameFromDisposition = Regex("filename=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
+                .find(disposition)?.groupValues?.getOrNull(1)
+            val pathSegment = runCatching { URI(normalized).path.substringAfterLast('/') }.getOrNull()
+            val rawName = fileNameFromDisposition?.ifBlank { null } ?: pathSegment?.ifBlank { null } ?: "media_file"
+
+            val extFromName = rawName.substringAfterLast('.', "").lowercase(Locale.US)
+            val ext = when {
+                extFromName in setOf(
+                    "mp4", "webm", "mkv", "mov",
+                    "mp3", "m4a", "aac", "ogg", "wav", "flac",
+                    "jpg", "jpeg", "png", "webp", "gif", "avif",
+                ) -> extFromName
+                contentType.startsWith("image/jpeg") -> "jpg"
+                contentType.startsWith("image/png") -> "png"
+                contentType.startsWith("image/webp") -> "webp"
+                contentType.startsWith("image/gif") -> "gif"
+                contentType.startsWith("image/avif") -> "avif"
+                contentType.contains("mp4") && contentType.startsWith("video") -> "mp4"
+                contentType.contains("webm") -> "webm"
+                contentType.contains("matroska") -> "mkv"
+                contentType.contains("mpeg") -> "mp3"
+                contentType.contains("mp4") && contentType.startsWith("audio") -> "m4a"
+                contentType.contains("ogg") -> "ogg"
+                contentType.contains("wav") -> "wav"
+                else -> when {
+                    Formatters.isImageExtension(extFromName) -> extFromName
+                    Formatters.isAudioExtension(extFromName) -> extFromName
+                    else -> "mp4"
+                }
+            }
+
+            val isHtmlPage = contentType.startsWith("text/html") || contentType.startsWith("application/xhtml")
+            val isImage = contentType.startsWith("image/") || Formatters.isImageExtension(ext)
+            val isAudio = !isImage && (contentType.startsWith("audio/") || Formatters.isAudioExtension(ext))
+            val host = runCatching { URI(normalized).host.orEmpty() }.getOrDefault("Direct").removePrefix("www.")
+            val cleanTitle = rawName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
+                .ifBlank { host }
+
+            val formats = if (isHtmlPage) {
+                emptyList()
+            } else {
+                listOf(
+                    MediaFormatOption(
+                        id = "direct_${ext}",
+                        url = normalized,
+                        format = ext.uppercase(Locale.US),
+                        resolution = if (isImage) "Original" else null,
+                        fileSizeBytes = contentLength?.takeIf { it > 0L },
+                        videoCodec = if (isAudio || isImage) null else contentType.ifBlank { null },
+                        audioCodec = if (isAudio) contentType.ifBlank { ext.uppercase(Locale.US) } else null,
+                        frameRate = null,
+                        hasAudio = !isImage,
+                        isAudioOnly = isAudio,
+                        isImage = isImage,
+                        supportsRange = acceptRanges,
                     )
                 )
             }
+
+            val kind = when {
+                isImage -> MediaKind.IMAGE
+                isAudio -> MediaKind.AUDIO
+                else -> MediaKind.VIDEO
+            }
+
+            val notice = if (isHtmlPage) {
+                "This link points to a web page rather than a direct downloadable media or image file."
+            } else null
+
+            Result.success(
+                MediaItem(
+                    id = "direct_${normalized.hashCode()}",
+                    title = cleanTitle,
+                    sourceName = host,
+                    sourceId = info.id,
+                    pageUrl = normalized,
+                    thumbnailUrl = if (isImage) normalized else null,
+                    durationSec = null,
+                    qualityLabel = ext.uppercase(Locale.US),
+                    kind = kind,
+                    creator = host,
+                    description = if (contentType.isNotBlank()) "MIME: $contentType" else "Direct downloadable file",
+                    license = "Authorized Direct URL",
+                    formats = formats,
+                    platformBadge = host,
+                    noticeMessage = notice,
+                )
+            )
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private data class ProbeInfo(
+        val code: Int,
+        val message: String,
+        val isOk: Boolean,
+        val contentType: String,
+        val contentLength: Long?,
+        val acceptRanges: Boolean,
+        val disposition: String,
+    )
+
+    private fun probeRequest(request: Request): ProbeInfo {
+        SafeHttpClient.client.newCall(request).execute().use { resp ->
+            val rangeHeader = resp.header("Content-Range")
+            val totalFromRange = rangeHeader?.substringAfterLast('/')?.toLongOrNull()
+            val len = totalFromRange ?: resp.header("Content-Length")?.toLongOrNull()
+            return ProbeInfo(
+                code = resp.code,
+                message = resp.message,
+                isOk = resp.isSuccessful || resp.code == 206,
+                contentType = resp.header("Content-Type")?.substringBefore(";")?.trim()?.lowercase(Locale.US).orEmpty(),
+                contentLength = len,
+                acceptRanges = resp.code == 206 || resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true,
+                disposition = resp.header("Content-Disposition").orEmpty(),
+            )
         }
     }
 
@@ -132,6 +240,99 @@ class DirectUrlProvider : MediaProvider {
 }
 
 /**
+ * Fetches documented public oEmbed metadata (title, creator, thumbnail) for shared links
+ * from supported social platforms so the floating Share overlay shows rich preview info.
+ * Never bypasses DRM or scrapes protected video streams.
+ */
+class SocialMetadataProvider {
+    suspend fun inspectSocialUrl(url: String, platform: DetectedPlatform): Result<MediaItem> =
+        withContext(Dispatchers.IO) {
+            val encoded = URLEncoder.encode(url, "UTF-8")
+            val oembedUrl = when (platform.id) {
+                "tiktok" -> "https://www.tiktok.com/oembed?url=$encoded"
+                "youtube" -> "https://www.youtube.com/oembed?url=$encoded&format=json"
+                "vimeo" -> "https://vimeo.com/api/oembed.json?url=$encoded"
+                "soundcloud" -> "https://soundcloud.com/oembed?format=json&url=$encoded"
+                else -> null
+            }
+
+            var title = "${platform.displayName} Shared Link"
+            var creator = platform.displayName
+            var thumbnailUrl: String? = null
+            var description = ""
+
+            if (oembedUrl != null) {
+                runCatching {
+                    val req = Request.Builder()
+                        .url(oembedUrl)
+                        .header("User-Agent", SafeHttpClient.USER_AGENT)
+                        .get()
+                        .build()
+                    SafeHttpClient.client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val json = JSONObject(resp.body?.string().orEmpty())
+                            json.optString("title").takeIf { it.isNotBlank() }?.let { title = it }
+                            json.optString("author_name").takeIf { it.isNotBlank() }?.let { creator = it }
+                            json.optString("thumbnail_url").takeIf {
+                                it.isNotBlank() && Formatters.isHttpsUrl(it)
+                            }?.let { thumbnailUrl = it }
+                            description = json.optString("provider_name").ifBlank { platform.displayName }
+                        }
+                    }
+                }
+            }
+
+            val formats = mutableListOf<MediaFormatOption>()
+            if (thumbnailUrl != null) {
+                val thumbExt = when {
+                    thumbnailUrl!!.contains(".png", ignoreCase = true) -> "PNG"
+                    thumbnailUrl!!.contains(".webp", ignoreCase = true) -> "WEBP"
+                    else -> "JPG"
+                }
+                formats.add(
+                    MediaFormatOption(
+                        id = "cover_${platform.id}_${thumbExt}",
+                        url = thumbnailUrl!!,
+                        format = thumbExt,
+                        resolution = "Cover Image",
+                        fileSizeBytes = null,
+                        videoCodec = null,
+                        audioCodec = null,
+                        frameRate = null,
+                        hasAudio = false,
+                        isAudioOnly = false,
+                        isImage = true,
+                        labelOverride = "Cover / Thumbnail",
+                        supportsRange = false,
+                    )
+                )
+            }
+
+            val notice = "${platform.displayName} does not publish direct unprotected video/audio download streams via its public API. You can save the cover image above, open the link, or paste an authorized direct HTTPS media link."
+
+            Result.success(
+                MediaItem(
+                    id = "social_${platform.id}_${url.hashCode()}",
+                    title = title,
+                    sourceName = platform.displayName,
+                    sourceId = platform.id,
+                    pageUrl = url,
+                    thumbnailUrl = thumbnailUrl,
+                    durationSec = null,
+                    qualityLabel = platform.displayName,
+                    kind = if (platform.id == "soundcloud") MediaKind.AUDIO else MediaKind.VIDEO,
+                    creator = creator,
+                    description = description,
+                    license = "Official oEmbed Preview",
+                    formats = formats,
+                    platformBadge = platform.displayName,
+                    noticeMessage = notice,
+                )
+            )
+        }
+}
+
+/**
  * REAL integration with the public documented Internet Archive API:
  * - Search: https://archive.org/advancedsearch.php
  * - Metadata & downloadable files: https://archive.org/metadata/<identifier>
@@ -140,7 +341,7 @@ class InternetArchiveProvider : MediaProvider {
     override val info = ProviderInfo(
         id = "internet_archive",
         name = "Internet Archive",
-        description = "Documented public-domain & Creative Commons video and audio catalog.",
+        description = "Public-domain & Creative Commons videos, audio tracks, and images in multiple qualities.",
         licenseNote = "Open License / Public Domain",
         supportsSearch = true,
         supportsCatalog = true,
@@ -157,7 +358,11 @@ class InternetArchiveProvider : MediaProvider {
         category: String?,
         limit: Int,
     ): Result<List<MediaItem>> {
-        val mediaTypeFilter = if (kind == MediaKind.VIDEO) "movies" else "audio"
+        val mediaTypeFilter = when (kind) {
+            MediaKind.VIDEO -> "movies"
+            MediaKind.AUDIO -> "audio"
+            MediaKind.IMAGE -> "image"
+        }
         val collectionClause = when {
             kind == MediaKind.VIDEO && category == "Animation" -> "collection:(animationandcartoons OR prelinger)"
             kind == MediaKind.VIDEO && category == "Science" -> "subject:(science OR space OR nasa OR documentary)"
@@ -167,7 +372,8 @@ class InternetArchiveProvider : MediaProvider {
             kind == MediaKind.AUDIO && category == "Podcasts" -> "subject:(podcast OR talk OR science)"
             kind == MediaKind.AUDIO && category == "Classical" -> "subject:(classical OR orchestra OR piano)"
             kind == MediaKind.VIDEO -> "collection:(prelinger OR animationandcartoons OR nasa OR opensource_movies)"
-            else -> "collection:(netlabels OR audio_music OR jamendo OR opensource_audio)"
+            kind == MediaKind.AUDIO -> "collection:(netlabels OR audio_music OR jamendo OR opensource_audio)"
+            else -> "collection:(nasa OR metropolitanmuseumofart-gallery)"
         }
         val q = "mediatype:$mediaTypeFilter AND $collectionClause"
         return executeSearch(q, sort = "downloads desc", rows = limit, expectedKind = kind)
@@ -179,7 +385,8 @@ class InternetArchiveProvider : MediaProvider {
         val typeClause = when (kind) {
             MediaKind.VIDEO -> " AND mediatype:movies"
             MediaKind.AUDIO -> " AND mediatype:audio"
-            null -> " AND (mediatype:movies OR mediatype:audio)"
+            MediaKind.IMAGE -> " AND mediatype:image"
+            null -> " AND (mediatype:movies OR mediatype:audio OR mediatype:image)"
         }
         val q = "($clean)$typeClause"
         return executeSearch(q, sort = "downloads desc", rows = limit, expectedKind = kind)
@@ -220,6 +427,7 @@ class InternetArchiveProvider : MediaProvider {
                 val license = meta.optString("licenseurl").ifBlank { "Public Domain / Open Archive" }
                 val mediatype = meta.optString("mediatype").lowercase(Locale.US)
                 val isAudioItem = mediatype == "audio"
+                val isImageItem = mediatype == "image"
 
                 val formats = mutableListOf<MediaFormatOption>()
                 var bestDurationSec: Long? = null
@@ -228,10 +436,11 @@ class InternetArchiveProvider : MediaProvider {
                     for (i in 0 until filesArray.length()) {
                         val f = filesArray.optJSONObject(i) ?: continue
                         val name = f.optString("name")
-                        if (name.isBlank() || name.startsWith("_") || name.contains("thumb", true)) continue
+                        if (name.isBlank() || name.startsWith("_")) continue
                         val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
-                        val allowedExt = setOf("mp4", "webm", "mkv", "mp3", "m4a", "ogg", "wav")
+                        val allowedExt = setOf("mp4", "webm", "mkv", "mp3", "m4a", "ogg", "wav", "jpg", "jpeg", "png", "webp")
                         if (ext !in allowedExt) continue
+                        if (ext in setOf("jpg", "jpeg", "png", "webp") && name.contains("thumb", true)) continue
 
                         val size = f.optString("size").toLongOrNull() ?: continue
                         if (size < 10_000L) continue
@@ -242,13 +451,15 @@ class InternetArchiveProvider : MediaProvider {
                         if (durSec != null && (bestDurationSec == null || durSec > bestDurationSec)) {
                             bestDurationSec = durSec
                         }
-                        val isAudioFile = ext in setOf("mp3", "m4a", "ogg", "wav")
+                        val isImageFile = ext in setOf("jpg", "jpeg", "png", "webp")
+                        val isAudioFile = !isImageFile && ext in setOf("mp3", "m4a", "ogg", "wav")
                         val safeEncodedPath = name.split("/").joinToString("/") {
                             URLEncoder.encode(it, "UTF-8").replace("+", "%20")
                         }
                         val dlUrl = "https://archive.org/download/$encodedId/$safeEncodedPath"
                         val resLabel = when {
-                            isAudioFile -> null
+                            isImageFile -> if (height != null) "${height}px" else "Image"
+                            isAudioFile -> f.optString("bitrate").takeIf { it.isNotBlank() }?.let { "${it}kbps" }
                             height != null && height >= 2000 -> "2160p"
                             height != null && height >= 1400 -> "1440p"
                             height != null && height >= 1000 -> "1080p"
@@ -267,35 +478,62 @@ class InternetArchiveProvider : MediaProvider {
                                 format = ext.uppercase(Locale.US),
                                 resolution = resLabel,
                                 fileSizeBytes = size,
-                                videoCodec = f.optString("format").ifBlank { null }.takeIf { !isAudioFile },
-                                audioCodec = if (isAudioFile) f.optString("format").ifBlank { ext.uppercase(Locale.US) } else "AAC/Included",
+                                videoCodec = f.optString("format").ifBlank { null }.takeIf { !isAudioFile && !isImageFile },
+                                audioCodec = if (isAudioFile) f.optString("format").ifBlank { ext.uppercase(Locale.US) } else if (!isImageFile) "AAC/Included" else null,
                                 frameRate = null,
-                                hasAudio = true,
+                                hasAudio = !isImageFile,
                                 isAudioOnly = isAudioFile,
+                                isImage = isImageFile,
                                 supportsRange = true,
                             )
                         )
                     }
                 }
 
-                // Keep cleanest top formats (avoid duplicate identical resolution/ext)
                 val distinctFormats = formats
-                    .distinctBy { "${it.format}_${it.resolution}_${it.isAudioOnly}" }
+                    .distinctBy { "${it.format}_${it.resolution}_${it.isAudioOnly}_${it.isImage}" }
                     .sortedWith(
-                        compareBy<MediaFormatOption> { it.isAudioOnly }
-                            .thenByDescending { it.resolution?.removeSuffix("p")?.toIntOrNull() ?: 0 }
+                        compareBy<MediaFormatOption> {
+                            when {
+                                !it.isAudioOnly && !it.isImage -> 0
+                                it.isAudioOnly -> 1
+                                else -> 2
+                            }
+                        }
+                            .thenByDescending { it.resolution?.removeSuffix("p")?.removeSuffix("px")?.toIntOrNull() ?: 0 }
                             .thenByDescending { it.fileSizeBytes ?: 0L }
                     )
-                    .take(10)
+                    .take(14)
 
                 val thumbUrl = "https://archive.org/services/img/$encodedId"
-                val kind = if (isAudioItem || (distinctFormats.isNotEmpty() && distinctFormats.all { it.isAudioOnly })) {
-                    MediaKind.AUDIO
+                val finalFormats = if (distinctFormats.none { it.isImage }) {
+                    distinctFormats + MediaFormatOption(
+                        id = "${identifier}_cover_img",
+                        url = thumbUrl,
+                        format = "JPG",
+                        resolution = "Cover",
+                        fileSizeBytes = null,
+                        videoCodec = null,
+                        audioCodec = null,
+                        frameRate = null,
+                        hasAudio = false,
+                        isAudioOnly = false,
+                        isImage = true,
+                        labelOverride = "Poster / Cover",
+                        supportsRange = false,
+                    )
                 } else {
-                    MediaKind.VIDEO
+                    distinctFormats
                 }
-                val qualityBadge = distinctFormats.firstOrNull { !it.isAudioOnly }?.resolution
-                    ?: distinctFormats.firstOrNull()?.format
+
+                val kind = when {
+                    isImageItem -> MediaKind.IMAGE
+                    isAudioItem || (distinctFormats.isNotEmpty() && distinctFormats.all { it.isAudioOnly }) -> MediaKind.AUDIO
+                    else -> MediaKind.VIDEO
+                }
+                val qualityBadge = finalFormats.firstOrNull { !it.isAudioOnly && !it.isImage }?.resolution
+                    ?: finalFormats.firstOrNull { it.isAudioOnly }?.format
+                    ?: finalFormats.firstOrNull()?.format
 
                 Result.success(
                     MediaItem(
@@ -311,7 +549,8 @@ class InternetArchiveProvider : MediaProvider {
                         creator = creator.ifBlank { "Archive Contributor" },
                         description = description,
                         license = license,
-                        formats = distinctFormats,
+                        formats = finalFormats,
+                        platformBadge = "Archive.org",
                     )
                 )
             }
@@ -354,7 +593,11 @@ class InternetArchiveProvider : MediaProvider {
                     if (id.isBlank()) continue
                     val rawTitle = doc.optString("title").ifBlank { id }
                     val mediaType = doc.optString("mediatype").lowercase(Locale.US)
-                    val kind = expectedKind ?: if (mediaType == "audio") MediaKind.AUDIO else MediaKind.VIDEO
+                    val kind = expectedKind ?: when (mediaType) {
+                        "audio" -> MediaKind.AUDIO
+                        "image" -> MediaKind.IMAGE
+                        else -> MediaKind.VIDEO
+                    }
                     val creator = doc.opt("creator")?.let {
                         if (it is org.json.JSONArray) it.optString(0) else it.toString()
                     }.orEmpty().ifBlank { "Internet Archive" }
@@ -372,13 +615,18 @@ class InternetArchiveProvider : MediaProvider {
                             pageUrl = "https://archive.org/details/$encodedId",
                             thumbnailUrl = "https://archive.org/services/img/$encodedId",
                             durationSec = null,
-                            qualityLabel = if (kind == MediaKind.AUDIO) "AUDIO" else "OPEN",
+                            qualityLabel = when (kind) {
+                                MediaKind.AUDIO -> "AUDIO"
+                                MediaKind.IMAGE -> "IMAGE"
+                                MediaKind.VIDEO -> "OPEN"
+                            },
                             kind = kind,
                             creator = creator,
                             description = desc,
                             license = "Open Archive",
                             downloadsCount = doc.optLong("downloads", 0L),
                             formats = emptyList(),
+                            platformBadge = "Archive.org",
                         )
                     )
                 }
@@ -405,6 +653,7 @@ class InternetArchiveProvider : MediaProvider {
 class ProviderRegistry {
     val internetArchive = InternetArchiveProvider()
     val directUrl = DirectUrlProvider()
+    val socialMetadata = SocialMetadataProvider()
 
     val allProviders: List<MediaProvider> = listOf(internetArchive, directUrl)
     val providerInfos: List<ProviderInfo> = allProviders.map { it.info }
@@ -412,12 +661,13 @@ class ProviderRegistry {
     suspend fun resolveAnyUrl(rawUrl: String): Result<MediaItem> {
         val normalized = Formatters.normalizeUrl(rawUrl)
         if (!Formatters.isValidMediaUrl(normalized)) {
-            return Result.failure(IllegalArgumentException("Enter a valid HTTPS or HTTP URL."))
+            return Result.failure(IllegalArgumentException("Enter a valid public HTTPS or HTTP URL."))
         }
-        return if (internetArchive.canHandleUrl(normalized)) {
-            internetArchive.resolveUrl(normalized)
-        } else {
-            directUrl.resolveUrl(normalized)
+        val platform = PlatformDetector.detect(normalized)
+        return when {
+            internetArchive.canHandleUrl(normalized) -> internetArchive.resolveUrl(normalized)
+            platform.isSocialPlatform -> socialMetadata.inspectSocialUrl(normalized, platform)
+            else -> directUrl.resolveUrl(normalized)
         }
     }
 

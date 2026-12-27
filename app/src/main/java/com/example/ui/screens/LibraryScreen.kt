@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlaylistAdd
@@ -107,6 +108,7 @@ fun LibraryScreen(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var playlistTarget by remember { mutableStateOf<LocalMediaItem?>(null) }
     var deleteTarget by remember { mutableStateOf<LocalMediaItem?>(null) }
+    var previewImage by remember { mutableStateOf<LocalMediaItem?>(null) }
 
     // Zero-permission Android Storage Access Framework document picker (Play Policy compliant)
     val importLauncher = rememberLauncherForActivityResult(
@@ -119,6 +121,7 @@ fun LibraryScreen(
         val base = when (filter) {
             LibraryFilter.VIDEOS -> items.filter { it.kind == MediaKind.VIDEO }
             LibraryFilter.MUSIC -> items.filter { it.kind == MediaKind.AUDIO }
+            LibraryFilter.IMAGES -> items.filter { it.kind == MediaKind.IMAGE }
             LibraryFilter.FAVORITES -> items.filter { it.isFavorite }
             LibraryFilter.RECENT_PLAYED -> items.filter { it.lastPlayedAt > 0L }.sortedByDescending { it.lastPlayedAt }
             LibraryFilter.RECENT_DOWNLOADED -> items.sortedByDescending { it.addedAt }
@@ -148,7 +151,7 @@ fun LibraryScreen(
             Text(s.libraryTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
-                    onClick = { importLauncher.launch(arrayOf("video/*", "audio/*")) },
+                    onClick = { importLauncher.launch(arrayOf("video/*", "audio/*", "image/*")) },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("library_import_button"),
@@ -206,6 +209,7 @@ fun LibraryScreen(
                 listOf(
                     LibraryFilter.VIDEOS to s.videos,
                     LibraryFilter.MUSIC to s.music,
+                    LibraryFilter.IMAGES to s.images,
                     LibraryFilter.FAVORITES to s.favorites,
                     LibraryFilter.RECENT_PLAYED to s.recentlyPlayed,
                     LibraryFilter.RECENT_DOWNLOADED to s.recentlyDownloaded,
@@ -288,10 +292,10 @@ fun LibraryScreen(
                     LibraryGridCard(
                         item = item,
                         onOpen = {
-                            if (item.kind == MediaKind.VIDEO) {
-                                onOpenVideo(item, filtered.filter { it.kind == MediaKind.VIDEO })
-                            } else {
-                                onPlayAudio(item, filtered.filter { it.kind == MediaKind.AUDIO })
+                            when (item.kind) {
+                                MediaKind.VIDEO -> onOpenVideo(item, filtered.filter { it.kind == MediaKind.VIDEO })
+                                MediaKind.AUDIO -> onPlayAudio(item, filtered.filter { it.kind == MediaKind.AUDIO })
+                                MediaKind.IMAGE -> previewImage = item
                             }
                         },
                         onToggleFavorite = { onToggleFavorite(item) },
@@ -307,10 +311,10 @@ fun LibraryScreen(
                     LibraryListRow(
                         item = item,
                         onOpen = {
-                            if (item.kind == MediaKind.VIDEO) {
-                                onOpenVideo(item, filtered.filter { it.kind == MediaKind.VIDEO })
-                            } else {
-                                onPlayAudio(item, filtered.filter { it.kind == MediaKind.AUDIO })
+                            when (item.kind) {
+                                MediaKind.VIDEO -> onOpenVideo(item, filtered.filter { it.kind == MediaKind.VIDEO })
+                                MediaKind.AUDIO -> onPlayAudio(item, filtered.filter { it.kind == MediaKind.AUDIO })
+                                MediaKind.IMAGE -> previewImage = item
                             }
                         },
                         onToggleFavorite = { onToggleFavorite(item) },
@@ -374,6 +378,34 @@ fun LibraryScreen(
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(s.cancel) } },
         )
     }
+
+    previewImage?.let { img ->
+        AlertDialog(
+            onDismissRequest = { previewImage = null },
+            title = { Text(img.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                AsyncImage(
+                    model = if (img.filePath.isNotBlank()) java.io.File(img.filePath) else img.thumbnailUrl,
+                    contentDescription = img.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                        .clip(RoundedCornerShape(16.dp)),
+                )
+            },
+            confirmButton = {
+                Button(onClick = { onShare(img) }) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.share)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { previewImage = null }) { Text(s.close) }
+            },
+        )
+    }
 }
 
 @Composable
@@ -418,7 +450,11 @@ private fun LibraryListRow(
                     modifier = Modifier.fillMaxSize(),
                 )
                 Icon(
-                    imageVector = if (item.kind == MediaKind.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.MusicNote,
+                    imageVector = when (item.kind) {
+                        MediaKind.VIDEO -> Icons.Rounded.Videocam
+                        MediaKind.AUDIO -> Icons.Rounded.MusicNote
+                        MediaKind.IMAGE -> Icons.Rounded.Image
+                    },
                     contentDescription = null,
                     tint = androidx.compose.ui.graphics.Color.White,
                     modifier = Modifier
@@ -508,10 +544,11 @@ private fun LibraryGridCard(
                     Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(item.format, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                val s = LocalAppStrings.current
                 IconButton(onClick = onToggleFavorite) {
                     Icon(
                         imageVector = if (item.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = null,
+                        contentDescription = s.favorites,
                         tint = if (item.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )

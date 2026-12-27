@@ -3,5 +3,4 @@
     <files-path name="downloads" path="downloads/" />
     <files-path name="extracted" path="extracted/" />
     <external-files-path name="ext_downloads" path="PulseMedia/" />
-    <cache-path name="cache" path="." />
 </paths>

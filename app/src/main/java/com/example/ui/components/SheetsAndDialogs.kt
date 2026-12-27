@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -40,6 +41,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -72,6 +76,8 @@ import com.example.core.model.MediaItem
 import com.example.core.model.PlaylistWithCount
 import com.example.core.util.Formatters
 
+private enum class SheetMediaTab { VIDEO, AUDIO, IMAGE }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadOptionsSheet(
@@ -84,12 +90,30 @@ fun DownloadOptionsSheet(
 ) {
     val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedFormatId by remember(item.formats) { mutableStateOf(item.formats.firstOrNull()?.id) }
+    val videoFormats = remember(item.formats) { item.formats.filter { !it.isAudioOnly && !it.isImage } }
+    val audioFormats = remember(item.formats) { item.formats.filter { it.isAudioOnly } }
+    val imageFormats = remember(item.formats) { item.formats.filter { it.isImage } }
+    val availableTabs = remember(videoFormats, audioFormats, imageFormats) {
+        buildList {
+            if (videoFormats.isNotEmpty()) add(SheetMediaTab.VIDEO)
+            if (audioFormats.isNotEmpty()) add(SheetMediaTab.AUDIO)
+            if (imageFormats.isNotEmpty()) add(SheetMediaTab.IMAGE)
+        }
+    }
+    var activeTab by remember(availableTabs) {
+        mutableStateOf(availableTabs.firstOrNull() ?: SheetMediaTab.VIDEO)
+    }
+    val visibleFormats = when (activeTab) {
+        SheetMediaTab.VIDEO -> videoFormats
+        SheetMediaTab.AUDIO -> audioFormats
+        SheetMediaTab.IMAGE -> imageFormats
+    }
+    var selectedFormatId by remember(visibleFormats) { mutableStateOf(visibleFormats.firstOrNull()?.id) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
@@ -104,18 +128,26 @@ fun DownloadOptionsSheet(
                     error = painterResource(R.drawable.img_music_vinyl),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(width = 80.dp, height = 62.dp)
                         .clip(RoundedCornerShape(14.dp)),
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    item.platformBadge?.let { badge ->
+                        QualityBadge(
+                            text = badge,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.VerifiedUser,
@@ -135,7 +167,22 @@ fun DownloadOptionsSheet(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            item.noticeMessage?.let { note ->
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                ) {
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = s.downloadOptions,
                 style = MaterialTheme.typography.titleSmall,
@@ -154,7 +201,7 @@ fun DownloadOptionsSheet(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text("Probing real downloadable formats...", style = MaterialTheme.typography.bodyMedium)
+                        Text(s.shareInspecting, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
                 error != null -> {
@@ -162,20 +209,50 @@ fun DownloadOptionsSheet(
                 }
                 item.formats.isEmpty() -> {
                     Text(
-                        text = "No direct downloadable formats reported for this item.",
+                        text = s.noResultsHint,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 16.dp),
                     )
                 }
                 else -> {
+                    if (availableTabs.size > 1) {
+                        SingleChoiceSegmentedButtonRow(
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            availableTabs.forEachIndexed { idx, tab ->
+                                val label = when (tab) {
+                                    SheetMediaTab.VIDEO -> s.videos
+                                    SheetMediaTab.AUDIO -> s.audioLabel
+                                    SheetMediaTab.IMAGE -> s.imageLabel
+                                }
+                                val icon = when (tab) {
+                                    SheetMediaTab.VIDEO -> Icons.Rounded.Movie
+                                    SheetMediaTab.AUDIO -> Icons.Rounded.Audiotrack
+                                    SheetMediaTab.IMAGE -> Icons.Rounded.Image
+                                }
+                                SegmentedButton(
+                                    selected = activeTab == tab,
+                                    onClick = { activeTab = tab },
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = idx,
+                                        count = availableTabs.size,
+                                    ),
+                                    icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(label, maxLines = 1) },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height((item.formats.size * 68).coerceAtMost(320).dp),
+                            .height((visibleFormats.size * 68).coerceAtMost(280).dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(item.formats, key = { it.id }) { fmt ->
+                        items(visibleFormats, key = { it.id }) { fmt ->
                             val selected = fmt.id == selectedFormatId
                             Surface(
                                 modifier = Modifier
@@ -184,16 +261,16 @@ fun DownloadOptionsSheet(
                                     .clickable { selectedFormatId = fmt.id },
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (selected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                    MaterialTheme.colorScheme.surfaceContainer
                                 },
                                 border = BorderStroke(
                                     width = if (selected) 1.5.dp else 1.dp,
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                                     },
                                 ),
                             ) {
@@ -204,7 +281,11 @@ fun DownloadOptionsSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
-                                        imageVector = if (fmt.isAudioOnly) Icons.Rounded.Audiotrack else Icons.Rounded.Movie,
+                                        imageVector = when {
+                                            fmt.isImage -> Icons.Rounded.Image
+                                            fmt.isAudioOnly -> Icons.Rounded.Audiotrack
+                                            else -> Icons.Rounded.Movie
+                                        },
                                         contentDescription = null,
                                         tint = if (fmt.isAudioOnly) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(22.dp),
@@ -213,7 +294,7 @@ fun DownloadOptionsSheet(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
-                                                text = listOfNotNull(fmt.format, fmt.resolution).joinToString(" • "),
+                                                text = fmt.labelOverride ?: listOfNotNull(fmt.format, fmt.resolution).joinToString(" • "),
                                                 style = MaterialTheme.typography.titleSmall,
                                             )
                                             if (fmt.supportsRange) {
@@ -227,7 +308,9 @@ fun DownloadOptionsSheet(
                                         }
                                         val details = buildList {
                                             fmt.fileSizeBytes?.let { add(Formatters.formatBytes(it)) }
-                                            if (fmt.isAudioOnly) add(s.audioOnly) else if (fmt.hasAudio) add(s.audioIncluded)
+                                            if (fmt.isImage) add(s.imageLabel)
+                                            else if (fmt.isAudioOnly) add(s.audioOnly)
+                                            else if (fmt.hasAudio) add(s.audioIncluded)
                                             fmt.videoCodec?.let { add(it.take(18)) }
                                             fmt.frameRate?.let { add("${it}fps") }
                                         }.joinToString(" • ")
@@ -246,14 +329,14 @@ fun DownloadOptionsSheet(
                     }
 
                     Spacer(Modifier.height(16.dp))
-                    val chosen = item.formats.firstOrNull { it.id == selectedFormatId } ?: item.formats.first()
+                    val chosen = visibleFormats.firstOrNull { it.id == selectedFormatId } ?: visibleFormats.first()
                     Button(
                         onClick = { onStartDownload(chosen) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(52.dp)
                             .testTag("confirm_download_button"),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))

@@ -72,6 +72,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,19 +109,19 @@ fun VideoPlayerScreen(
 
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(video.durationMs) }
+    var isPlaying by remember(video.id) { mutableStateOf(false) }
+    var positionMs by remember(video.id) { mutableLongStateOf(0L) }
+    var durationMs by remember(video.id) { mutableLongStateOf(video.durationMs) }
     var showControls by remember { mutableStateOf(true) }
     var speed by remember { mutableFloatStateOf(defaultSpeed) }
     var aspectMode by remember { mutableStateOf(AspectRatioMode.FIT) }
     var isLandscape by remember { mutableStateOf(defaultOrientation == PlayerOrientation.LANDSCAPE) }
-    var subtitleCues by remember { mutableStateOf<List<SubtitleCue>>(emptyList()) }
+    var subtitleCues by remember(video.id) { mutableStateOf<List<SubtitleCue>>(emptyList()) }
     var showSliders by remember { mutableStateOf(false) }
     var brightness by remember { mutableFloatStateOf(0.7f) }
     val maxVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var currentVol by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
-    var resumedHint by remember { mutableStateOf<String?>(null) }
+    var resumedHint by remember(video.id) { mutableStateOf<String?>(null) }
 
     val subtitleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -242,6 +246,7 @@ fun VideoPlayerScreen(
                     }
                     addView(vv)
                     videoViewRef = vv
+                    vv.tag = video.id
                     vv.setVideoURI(videoUri)
                 }
             },
@@ -379,7 +384,7 @@ fun VideoPlayerScreen(
                     IconButton(onClick = { if (hasPrev) onSelectVideo(queue[currentIndex - 1]) }, enabled = hasPrev) {
                         Icon(
                             Icons.Rounded.SkipPrevious,
-                            contentDescription = "Previous",
+                            contentDescription = if (s.isArabic) "السابق" else "Previous",
                             tint = if (hasPrev) Color.White else Color.White.copy(alpha = 0.35f),
                             modifier = Modifier.size(34.dp),
                         )
@@ -391,11 +396,17 @@ fun VideoPlayerScreen(
                     }) {
                         Icon(Icons.Rounded.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(34.dp))
                     }
+                    val playPauseLabel = if (isPlaying) s.pause else if (s.isArabic) "تشغيل" else "Play"
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
                         modifier = Modifier
                             .size(68.dp)
+                            .testTag("player_play_pause")
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = playPauseLabel
+                            }
                             .clickable {
                                 val vv = videoViewRef ?: return@clickable
                                 if (vv.isPlaying) {
@@ -411,7 +422,7 @@ fun VideoPlayerScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "Play/Pause",
+                                contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(38.dp),
                             )
@@ -427,7 +438,7 @@ fun VideoPlayerScreen(
                     IconButton(onClick = { if (hasNext) onSelectVideo(queue[currentIndex + 1]) }, enabled = hasNext) {
                         Icon(
                             Icons.Rounded.SkipNext,
-                            contentDescription = "Next",
+                            contentDescription = if (s.isArabic) "التالي" else "Next",
                             tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.35f),
                             modifier = Modifier.size(34.dp),
                         )

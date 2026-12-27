@@ -36,12 +36,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
-        // Re-check clipboard for authorized media URLs when app comes to foreground
         viewModel.checkClipboardForUrl()
     }
 
@@ -72,9 +72,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-            viewModel.handleIncomingShareText(sharedText)
+        val inspectUrl = intent?.getStringExtra(EXTRA_INSPECT_URL)
+        if (!inspectUrl.isNullOrBlank()) {
+            viewModel.handleIncomingShareText(inspectUrl)
+            intent.removeExtra(EXTRA_INSPECT_URL)
         }
+    }
+
+    companion object {
+        const val EXTRA_INSPECT_URL = "com.example.EXTRA_INSPECT_URL"
     }
 }

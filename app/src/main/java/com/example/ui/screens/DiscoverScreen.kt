@@ -61,9 +61,17 @@ import com.example.ui.components.QualityBadge
 import com.example.ui.components.RemoteMediaCard
 import com.example.ui.components.SectionHeader
 
+private data class ExploreTopic(val labelEn: String, val labelAr: String, val query: String)
+
 private val EXPLORE_TOPICS = listOf(
-    "NASA", "Blender Open Movies", "Ambient Music", "Classical Piano",
-    "Classic Animation", "Nature Documentary", "Electronic Beats", "Science Talks",
+    ExploreTopic("NASA", "ناسا والفضاء", "NASA"),
+    ExploreTopic("Blender Open Movies", "أفلام Blender المفتوحة", "Blender Open Movies"),
+    ExploreTopic("Ambient Music", "موسيقى هادئة", "Ambient Music"),
+    ExploreTopic("Classical Piano", "بيانو كلاسيكي", "Classical Piano"),
+    ExploreTopic("Classic Animation", "رسوم متحركة كلاسيكية", "Classic Animation"),
+    ExploreTopic("Nature Documentary", "وثائقيات الطبيعة", "Nature Documentary"),
+    ExploreTopic("Electronic Beats", "إيقاعات إلكترونية", "Electronic Beats"),
+    ExploreTopic("Science Talks", "محاضرات علمية", "Science Talks"),
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -166,6 +174,11 @@ fun DiscoverScreen(
                         onClick = { onKindFilterChange(MediaKind.AUDIO) },
                         label = { Text(s.music) },
                     )
+                    FilterChip(
+                        selected = kindFilter == MediaKind.IMAGE,
+                        onClick = { onKindFilterChange(MediaKind.IMAGE) },
+                        label = { Text(s.images) },
+                    )
                 }
             }
         }
@@ -230,8 +243,8 @@ fun DiscoverScreen(
                             ) {
                                 EXPLORE_TOPICS.forEach { topic ->
                                     AssistChip(
-                                        onClick = { onSubmitQuery(topic) },
-                                        label = { Text(topic) },
+                                        onClick = { onSubmitQuery(topic.query) },
+                                        label = { Text(if (s.isArabic) topic.labelAr else topic.labelEn) },
                                         leadingIcon = {
                                             Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                                         },

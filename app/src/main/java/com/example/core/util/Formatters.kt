@@ -78,8 +78,8 @@ object Formatters {
     }
 
     /**
-     * Strict URL validation: allows only https/http schemes with a non-empty host,
-     * blocks localhost/loopback/file schemes unless explicitly safe.
+     * Strict URL validation: allows only https/http schemes with a non-empty public host.
+     * Blocks localhost, loopback, link-local metadata, private IPv4/IPv6 ranges, and local domains.
      */
     fun isValidMediaUrl(raw: String): Boolean {
         val trimmed = raw.trim()
@@ -90,10 +90,41 @@ object Formatters {
             if (scheme != "https" && scheme != "http") return false
             val host = uri.host ?: return false
             if (host.isBlank()) return false
-            true
+            isSafePublicHost(host)
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun isHttpsUrl(raw: String): Boolean {
+        return raw.trim().startsWith("https://", ignoreCase = true) && isValidMediaUrl(raw)
+    }
+
+    fun isSafePublicHost(rawHost: String): Boolean {
+        val host = rawHost.trim().trim('[', ']').lowercase(Locale.US)
+        if (host.isBlank()) return false
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+            return false
+        }
+        if (host == "::1" || host == "0:0:0:0:0:0:0:1" || host == "::" || host == "0.0.0.0") {
+            return false
+        }
+        if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("::ffff:")) {
+            return false
+        }
+        val ipv4Match = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(host)
+        if (ipv4Match != null) {
+            val octets = ipv4Match.groupValues.drop(1).mapNotNull { it.toIntOrNull() }
+            if (octets.size != 4 || octets.any { it !in 0..255 }) return false
+            val a = octets[0]
+            val b = octets[1]
+            if (a == 0 || a == 10 || a == 127) return false
+            if (a == 169 && b == 254) return false
+            if (a == 172 && b in 16..31) return false
+            if (a == 192 && b == 168) return false
+            if (a == 100 && b in 64..127) return false
+        }
+        return true
     }
 
     /**
@@ -113,7 +144,9 @@ object Formatters {
     fun extractFirstUrl(text: String?): String? {
         if (text.isNullOrBlank()) return null
         val matcher = URL_REGEX.matcher(text)
-        return if (matcher.find()) matcher.group().trimEnd('.', ',', ')', ']') else null
+        return if (matcher.find()) {
+            matcher.group().trimEnd('.', ',', ')', ']', '!', '?', '؟', '،', ';', ':', '»', '«')
+        } else null
     }
 
     fun guessMimeFromExtension(ext: String): String {
@@ -127,6 +160,12 @@ object Formatters {
             "ogg", "opus" -> "audio/ogg"
             "wav" -> "audio/wav"
             "flac" -> "audio/flac"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "avif" -> "image/avif"
+            "bmp" -> "image/bmp"
             else -> "application/octet-stream"
         }
     }
@@ -134,6 +173,12 @@ object Formatters {
     fun isAudioExtension(ext: String): Boolean {
         return ext.lowercase(Locale.US).removePrefix(".") in setOf(
             "mp3", "m4a", "aac", "ogg", "opus", "wav", "flac",
+        )
+    }
+
+    fun isImageExtension(ext: String): Boolean {
+        return ext.lowercase(Locale.US).removePrefix(".") in setOf(
+            "jpg", "jpeg", "png", "webp", "gif", "avif", "bmp",
         )
     }
 

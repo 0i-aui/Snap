@@ -24,15 +24,7 @@ import com.example.core.model.StorageInfo
 import com.example.core.model.ThemeMode
 import com.example.core.model.UiState
 import com.example.core.util.Formatters
-import com.example.data.database.AppDatabase
 import com.example.data.database.BrowsingHistoryEntity
-import com.example.data.database.MediaRepository
-import com.example.data.engine.AudioExtractor
-import com.example.data.engine.StorageManager
-import com.example.data.network.DownloadEngine
-import com.example.data.provider.ProviderRegistry
-import com.example.media.PlaybackBridge
-import com.example.media.PlaybackController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,28 +36,18 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class PulseMediaViewModel(application: Application) : AndroidViewModel(application) {
-    private val db = AppDatabase.getInstance(application)
-    val repository = MediaRepository(db)
-    private val providers = ProviderRegistry()
-    val storageManager = StorageManager(application)
-    val audioExtractor = AudioExtractor(application, repository)
+    private val container = (application as com.example.PulseMediaApplication).container
+    val repository = container.repository
+    private val providers = container.providers
+    val storageManager = container.storageManager
+    val audioExtractor = container.audioExtractor
+    val downloadEngine = container.downloadEngine
+    val playbackController = container.playbackController
 
-    private var cachedSettings = AppSettings()
+    private val cachedSettings: AppSettings
+        get() = container.cachedSettings
 
-    val downloadEngine = DownloadEngine(
-        context = application,
-        repository = repository,
-        settingsProvider = { cachedSettings },
-    )
-
-    val playbackController = PlaybackController(
-        context = application,
-        repository = repository,
-        settingsProvider = { cachedSettings },
-    )
-
-    val settings: StateFlow<AppSettings> = repository.settings
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+    val settings: StateFlow<AppSettings> = container.settings
 
     val downloads: StateFlow<List<DownloadTask>> = repository.downloads
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -160,17 +142,9 @@ class PulseMediaViewModel(application: Application) : AndroidViewModel(applicati
     val events = _events.asSharedFlow()
 
     init {
-        viewModelScope.launch {
-            settings.collect { cachedSettings = it }
-        }
         viewModelScope.launch(Dispatchers.IO) {
-            repository.recoverInterruptedDownloads()
             refreshStorageInfo()
         }
-        PlaybackBridge.onTogglePlayPause = { playbackController.togglePlayPause() }
-        PlaybackBridge.onNext = { playbackController.playNext() }
-        PlaybackBridge.onPrevious = { playbackController.playPrevious() }
-
         loadHomeCatalog()
     }
 
@@ -499,6 +473,7 @@ class PulseMediaViewModel(application: Application) : AndroidViewModel(applicati
     // Settings updates
     fun setThemeMode(mode: ThemeMode) = savePref("theme_mode", mode.key)
     fun setAccentOption(accent: AccentOption) = savePref("accent", accent.key)
+    fun setUseDynamicColor(enabled: Boolean) = savePref("use_dynamic_color", enabled.toString())
     fun setLanguage(lang: LanguageOption) = savePref("language", lang.code)
     fun setMaxConcurrent(value: Int) = savePref("max_concurrent", value.coerceIn(1, 4).toString())
     fun setWifiOnly(enabled: Boolean) = savePref("wifi_only", enabled.toString())
@@ -543,8 +518,5 @@ class PulseMediaViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         super.onCleared()
-        PlaybackBridge.onTogglePlayPause = null
-        PlaybackBridge.onNext = null
-        PlaybackBridge.onPrevious = null
     }
 }

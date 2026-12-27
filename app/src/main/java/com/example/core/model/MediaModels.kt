@@ -55,7 +55,8 @@ enum class DownloadStatus(val value: String) {
 
 enum class MediaKind(val value: String) {
     VIDEO("video"),
-    AUDIO("audio");
+    AUDIO("audio"),
+    IMAGE("image");
 
     companion object {
         fun fromValue(v: String): MediaKind =
@@ -79,6 +80,7 @@ enum class SortOrder {
 enum class LibraryFilter {
     VIDEOS,
     MUSIC,
+    IMAGES,
     FAVORITES,
     RECENT_PLAYED,
     RECENT_DOWNLOADED,
@@ -103,6 +105,13 @@ enum class PlayerOrientation(val key: String) {
     }
 }
 
+data class DetectedPlatform(
+    val id: String,
+    val displayName: String,
+    val isSocialPlatform: Boolean,
+    val supportsPublicOEmbed: Boolean,
+)
+
 data class MediaFormatOption(
     val id: String,
     val url: String,
@@ -114,6 +123,8 @@ data class MediaFormatOption(
     val frameRate: Int?,
     val hasAudio: Boolean,
     val isAudioOnly: Boolean,
+    val isImage: Boolean = false,
+    val labelOverride: String? = null,
     val supportsRange: Boolean = false,
 )
 
@@ -132,6 +143,8 @@ data class MediaItem(
     val license: String = "",
     val downloadsCount: Long = 0L,
     val formats: List<MediaFormatOption> = emptyList(),
+    val platformBadge: String? = null,
+    val noticeMessage: String? = null,
 )
 
 data class DownloadTask(
@@ -228,6 +241,7 @@ data class SubtitleCue(
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val accentOption: AccentOption = AccentOption.CORAL,
+    val useDynamicColor: Boolean = true,
     val language: LanguageOption = LanguageOption.ENGLISH,
     val maxConcurrentDownloads: Int = 2,
     val wifiOnlyDownloads: Boolean = false,
@@ -240,6 +254,28 @@ data class AppSettings(
     val autoPlayNext: Boolean = true,
     val backgroundAudio: Boolean = true,
     val defaultOrientation: PlayerOrientation = PlayerOrientation.AUTO,
+)
+
+fun DownloadTask.toLocalMediaItem(): LocalMediaItem = LocalMediaItem(
+    id = "dl_$id",
+    title = title,
+    artist = sourceName,
+    album = "Downloads",
+    filePath = localPath,
+    contentUri = null,
+    thumbnailUrl = thumbnailUrl,
+    sourceName = sourceName,
+    mimeType = mimeType,
+    format = format,
+    resolution = resolution,
+    sizeBytes = totalBytes.coerceAtLeast(downloadedBytes),
+    durationMs = durationSec * 1000L,
+    kind = kind,
+    isFavorite = false,
+    lastPlayedAt = 0L,
+    playbackPositionMs = 0L,
+    addedAt = createdAt,
+    sha256Checksum = sha256Checksum,
 )
 
 data class StorageInfo(

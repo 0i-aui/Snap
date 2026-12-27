@@ -49,9 +49,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.stringsFor
 import com.example.core.model.DownloadStatus
-import com.example.core.model.LocalMediaItem
 import com.example.core.model.MediaKind
 import com.example.core.model.NavTab
+import com.example.core.model.toLocalMediaItem
 import com.example.ui.components.AudioExtractionSheet
 import com.example.ui.components.DownloadOptionsSheet
 import com.example.ui.components.PasteUrlDialog
@@ -135,6 +135,7 @@ fun PulseMediaApp(
     PulseMediaTheme(
         themeMode = settings.themeMode,
         accentOption = settings.accentOption,
+        useDynamicColor = settings.useDynamicColor,
         isArabic = settings.language.isRtl,
     ) {
         CompositionLocalProvider(LocalAppStrings provides strings) {
@@ -227,10 +228,19 @@ fun PulseMediaApp(
                                         selected = selected,
                                         onClick = { viewModel.selectTab(spec.tab) },
                                         icon = {
-                                            Icon(
-                                                if (selected) spec.selectedIcon else spec.unselectedIcon,
-                                                contentDescription = spec.label,
-                                            )
+                                            if (spec.tab == NavTab.DOWNLOADS && activeDownloadCount > 0) {
+                                                BadgedBox(badge = { Badge { Text("$activeDownloadCount") } }) {
+                                                    Icon(
+                                                        if (selected) spec.selectedIcon else spec.unselectedIcon,
+                                                        contentDescription = spec.label,
+                                                    )
+                                                }
+                                            } else {
+                                                Icon(
+                                                    if (selected) spec.selectedIcon else spec.unselectedIcon,
+                                                    contentDescription = spec.label,
+                                                )
+                                            }
                                         },
                                         label = { Text(spec.label) },
                                     )
@@ -246,6 +256,7 @@ fun PulseMediaApp(
                                     onBack = viewModel::closeSettings,
                                     onThemeMode = viewModel::setThemeMode,
                                     onAccent = viewModel::setAccentOption,
+                                    onUseDynamicColor = viewModel::setUseDynamicColor,
                                     onLanguage = viewModel::setLanguage,
                                     onMaxConcurrent = viewModel::setMaxConcurrent,
                                     onWifiOnly = viewModel::setWifiOnly,
@@ -327,80 +338,18 @@ fun PulseMediaApp(
                                             onCancel = viewModel::cancelDownload,
                                             onDelete = viewModel::deleteDownload,
                                             onOpen = { task ->
-                                                val local = LocalMediaItem(
-                                                    id = "dl_${task.id}",
-                                                    title = task.title,
-                                                    artist = task.sourceName,
-                                                    album = "Downloads",
-                                                    filePath = task.localPath,
-                                                    contentUri = null,
-                                                    thumbnailUrl = task.thumbnailUrl,
-                                                    sourceName = task.sourceName,
-                                                    mimeType = task.mimeType,
-                                                    format = task.format,
-                                                    resolution = task.resolution,
-                                                    sizeBytes = task.totalBytes,
-                                                    durationMs = task.durationSec * 1000L,
-                                                    kind = task.kind,
-                                                    isFavorite = false,
-                                                    lastPlayedAt = 0L,
-                                                    playbackPositionMs = 0L,
-                                                    addedAt = task.createdAt,
-                                                    sha256Checksum = task.sha256Checksum,
-                                                )
-                                                if (task.kind == MediaKind.VIDEO) {
-                                                    viewModel.openVideoPlayer(local)
-                                                } else {
-                                                    viewModel.playbackController.playTrack(local)
+                                                val local = task.toLocalMediaItem()
+                                                when (task.kind) {
+                                                    MediaKind.VIDEO -> viewModel.openVideoPlayer(local)
+                                                    MediaKind.AUDIO -> viewModel.playbackController.playTrack(local)
+                                                    MediaKind.IMAGE -> viewModel.selectTab(NavTab.LIBRARY)
                                                 }
                                             },
                                             onShare = { task ->
-                                                val local = LocalMediaItem(
-                                                    id = "dl_${task.id}",
-                                                    title = task.title,
-                                                    artist = task.sourceName,
-                                                    album = "Downloads",
-                                                    filePath = task.localPath,
-                                                    contentUri = null,
-                                                    thumbnailUrl = task.thumbnailUrl,
-                                                    sourceName = task.sourceName,
-                                                    mimeType = task.mimeType,
-                                                    format = task.format,
-                                                    resolution = task.resolution,
-                                                    sizeBytes = task.totalBytes,
-                                                    durationMs = task.durationSec * 1000L,
-                                                    kind = task.kind,
-                                                    isFavorite = false,
-                                                    lastPlayedAt = 0L,
-                                                    playbackPositionMs = 0L,
-                                                    addedAt = task.createdAt,
-                                                    sha256Checksum = task.sha256Checksum,
-                                                )
-                                                viewModel.shareMediaItem(local)
+                                                viewModel.shareMediaItem(task.toLocalMediaItem())
                                             },
                                             onExtractAudio = { task ->
-                                                val local = LocalMediaItem(
-                                                    id = "dl_${task.id}",
-                                                    title = task.title,
-                                                    artist = task.sourceName,
-                                                    album = "Downloads",
-                                                    filePath = task.localPath,
-                                                    contentUri = null,
-                                                    thumbnailUrl = task.thumbnailUrl,
-                                                    sourceName = task.sourceName,
-                                                    mimeType = task.mimeType,
-                                                    format = task.format,
-                                                    resolution = task.resolution,
-                                                    sizeBytes = task.totalBytes,
-                                                    durationMs = task.durationSec * 1000L,
-                                                    kind = task.kind,
-                                                    isFavorite = false,
-                                                    lastPlayedAt = 0L,
-                                                    playbackPositionMs = 0L,
-                                                    addedAt = task.createdAt,
-                                                    sha256Checksum = task.sha256Checksum,
-                                                )
-                                                viewModel.openExtractSheet(local)
+                                                viewModel.openExtractSheet(task.toLocalMediaItem())
                                             },
                                         )
                                         NavTab.LIBRARY -> LibraryScreen(
