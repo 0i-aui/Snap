@@ -1,0 +1,29 @@
+# Rust build outputs
+/target/
+**/target/
+
+# Gradle & Android build outputs
+/.gradle/
+android/native/.gradle/
+android/native/build/
+android/native/app/build/
+android/native/local.properties
+android/native/app/.cxx/
+
+# Cross-compiled native libraries (generated in CI / locally)
+android/native/ffmpeg-build/
+android/native/app/src/main/jniLibs/
+
+# Keep Gradle wrapper JAR in source control
+!android/native/gradle/wrapper/gradle-wrapper.jar
+
+# APKs, bundles, signing keys, and secrets (NEVER commit)
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+.env
+.env.*
+local.properties
+*.log

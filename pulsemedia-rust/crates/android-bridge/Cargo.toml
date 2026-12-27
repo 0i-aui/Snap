@@ -1,0 +1,16 @@
+[package]
+name = "android-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+app-core.workspace = true
+networking.workspace = true
+jni.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context.workspace = true
+android_logger.workspace = true

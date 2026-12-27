@@ -1,0 +1,338 @@
+name: Android Build (Rust + Slint)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "APK build mode (release requires GitHub signing secrets)"
+        required: true
+        type: choice
+        default: debug
+        options:
+          - debug
+          - release
+      ffmpeg_mode:
+        description: "FFmpeg mode (lgpl-source builds real M4A/AAC libav*.so; stub disables audio extraction)"
+        required: true
+        type: choice
+        default: lgpl-source
+        options:
+          - lgpl-source
+          - stub
+      all_abis:
+        description: "Build all ABIs (arm64-v8a, armeabi-v7a, x86_64) instead of arm64-v8a only"
+        required: false
+        type: boolean
+        default: false
+      run_host_tests:
+        description: "Run pure-Rust host unit tests before Android build"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANDROID_API_LEVEL: "35"
+  ANDROID_BUILD_TOOLS: "35.0.0"
+  ANDROID_NDK_VERSION: "27.2.12479018"
+  CMAKE_VERSION: "3.22.1"
+  CARGO_NDK_VERSION: "4.1.2"
+  FFMPEG_VERSION: "6.1.2"
+  FFMPEG_URL: "https://ffmpeg.org/releases/ffmpeg-6.1.2.tar.xz"
+  FFMPEG_SHA256: "3b624649725ecdc565c903ca6643d41f33bd49239922e45c9b1442c63dca4e38"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Resolve build configuration
+        id: cfg
+        env:
+          INPUT_BUILD_MODE: ${{ inputs.build_mode }}
+          INPUT_FFMPEG_MODE: ${{ inputs.ffmpeg_mode }}
+          INPUT_ALL_ABIS: ${{ inputs.all_abis }}
+          INPUT_RUN_TESTS: ${{ inputs.run_host_tests }}
+        run: |
+          BUILD_MODE="${INPUT_BUILD_MODE:-debug}"
+          FFMPEG_MODE="${INPUT_FFMPEG_MODE:-lgpl-source}"
+          ALL_ABIS="${INPUT_ALL_ABIS:-false}"
+          RUN_TESTS="${INPUT_RUN_TESTS:-true}"
+          if [ "$ALL_ABIS" = "true" ]; then
+            ABIS_LIST="arm64-v8a armeabi-v7a x86_64"
+            RUST_TARGETS="aarch64-linux-android armv7-linux-androideabi x86_64-linux-android"
+          else
+            ABIS_LIST="arm64-v8a"
+            RUST_TARGETS="aarch64-linux-android"
+          fi
+          echo "build_mode=$BUILD_MODE" >> "$GITHUB_OUTPUT"
+          echo "ffmpeg_mode=$FFMPEG_MODE" >> "$GITHUB_OUTPUT"
+          echo "all_abis=$ALL_ABIS" >> "$GITHUB_OUTPUT"
+          echo "run_tests=$RUN_TESTS" >> "$GITHUB_OUTPUT"
+          echo "abis_list=$ABIS_LIST" >> "$GITHUB_OUTPUT"
+          echo "rust_targets=$RUST_TARGETS" >> "$GITHUB_OUTPUT"
+          echo "Configuration: mode=$BUILD_MODE ffmpeg=$FFMPEG_MODE all_abis=$ALL_ABIS tests=$RUN_TESTS"
+
+      - name: Validate release signing secrets (release mode only)
+        if: steps.cfg.outputs.build_mode == 'release'
+        env:
+          KS_B64: ${{ secrets.PULSEMEDIA_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.PULSEMEDIA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PULSEMEDIA_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.PULSEMEDIA_KEY_PASSWORD }}
+        run: |
+          MISSING=0
+          for name in KS_B64 KS_PASS KEY_ALIAS KEY_PASS; do
+            if [ -z "${!name}" ]; then
+              MISSING=1
+            fi
+          done
+          if [ "$MISSING" -eq 1 ]; then
+            echo "::error::Release mode requires GitHub repository secrets: PULSEMEDIA_KEYSTORE_BASE64, PULSEMEDIA_KEYSTORE_PASSWORD, PULSEMEDIA_KEY_ALIAS, PULSEMEDIA_KEY_PASSWORD. Unsigned release APKs are never labeled as signed."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ubuntu build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            pkg-config \
+            nasm \
+            yasm \
+            xz-utils \
+            unzip \
+            curl \
+            make \
+            gcc \
+            clang \
+            sed \
+            grep \
+            gawk \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libwayland-dev
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            android/native/**/*.gradle*
+            android/native/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Set up Android SDK, NDK 27.2.12479018, and CMake 3.22.1
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR" ]; then
+            echo "::error::Android SDK not found at $SDK_DIR"
+            exit 1
+          fi
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f | head -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_DIR"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-${ANDROID_API_LEVEL}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"
+
+          NDK_DIR="$SDK_DIR/ndk/${ANDROID_NDK_VERSION}"
+          if [ ! -d "$NDK_DIR" ]; then
+            echo "::error::Expected NDK not installed at $NDK_DIR"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "$SDK_DIR/cmake/${CMAKE_VERSION}/bin" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup show
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo registry, git, and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-${{ steps.cfg.outputs.all_abis }}-${{ hashFiles('Cargo.toml', 'rust-toolchain.toml', 'crates/*/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ steps.cfg.outputs.all_abis }}-
+            cargo-${{ runner.os }}-
+
+      - name: Cache pinned cargo-ndk binary
+        id: cargo-ndk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-${{ runner.os }}-${{ env.CARGO_NDK_VERSION }}
+
+      - name: Install pinned cargo-ndk ${{ env.CARGO_NDK_VERSION }}
+        if: steps.cargo-ndk-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked cargo-ndk --version "${CARGO_NDK_VERSION}"
+          cargo-ndk --version
+
+      - name: Cache prebuilt FFmpeg shared libraries
+        if: steps.cfg.outputs.ffmpeg_mode == 'lgpl-source'
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/native/ffmpeg-build
+            android/native/app/src/main/jniLibs/*/libav*.so
+            android/native/app/src/main/jniLibs/*/libswresample.so
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-ndk-${{ env.ANDROID_NDK_VERSION }}-${{ steps.cfg.outputs.all_abis }}-${{ hashFiles('scripts/build-ffmpeg-android.sh') }}
+
+      - name: Build FFmpeg ${{ env.FFMPEG_VERSION }} (LGPL) from verified source
+        if: steps.cfg.outputs.ffmpeg_mode == 'lgpl-source' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          chmod +x scripts/build-ffmpeg-android.sh
+          FFMPEG_TAR="${{ runner.temp }}/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          FFMPEG_DIR="${{ runner.temp }}/ffmpeg-${FFMPEG_VERSION}"
+          curl -fSL --retry 3 -o "$FFMPEG_TAR" "$FFMPEG_URL"
+          echo "${FFMPEG_SHA256}  ${FFMPEG_TAR}" | sha256sum -c -
+          rm -rf "$FFMPEG_DIR"
+          tar -xf "$FFMPEG_TAR" -C "${{ runner.temp }}"
+
+          for ABI in ${{ steps.cfg.outputs.abis_list }}; do
+            echo "=== Cross-compiling FFmpeg ${FFMPEG_VERSION} for ${ABI} (LGPL, no libmp3lame) ==="
+            ./scripts/build-ffmpeg-android.sh "$FFMPEG_DIR" "$ABI" 26
+          done
+
+      - name: Note temporary stub FFmpeg mode
+        if: steps.cfg.outputs.ffmpeg_mode == 'stub'
+        run: |
+          echo "::warning::FFmpeg mode is 'stub'. libpulsemedia_ffmpeg.so will be built WITHOUT libav*.so, so in-app audio extraction is disabled in this APK."
+
+      - name: Run pure-Rust host unit tests
+        if: steps.cfg.outputs.run_tests == 'true'
+        run: cargo test --workspace --exclude android-bridge
+
+      - name: Build Rust/Slint Android library (libpulsemedia_ui.so)
+        run: |
+          chmod +x scripts/build-android.sh
+          if [ "${{ steps.cfg.outputs.all_abis }}" = "true" ]; then
+            ./scripts/build-android.sh --all-abis
+          else
+            ./scripts/build-android.sh
+          fi
+          ls -lh android/native/app/src/main/jniLibs/arm64-v8a/libpulsemedia_ui.so
+
+      - name: Decode release signing keystore (release mode only)
+        if: steps.cfg.outputs.build_mode == 'release'
+        env:
+          KS_B64: ${{ secrets.PULSEMEDIA_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KS_B64" | base64 --decode > "${{ runner.temp }}/release.jks"
+          echo "PULSEMEDIA_KEYSTORE_PATH=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+
+      - name: Assemble Android APK (${{ steps.cfg.outputs.build_mode }})
+        working-directory: android/native
+        env:
+          PULSEMEDIA_KEYSTORE_PASSWORD: ${{ secrets.PULSEMEDIA_KEYSTORE_PASSWORD }}
+          PULSEMEDIA_KEY_ALIAS: ${{ secrets.PULSEMEDIA_KEY_ALIAS }}
+          PULSEMEDIA_KEY_PASSWORD: ${{ secrets.PULSEMEDIA_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          GRADLE_ARGS=(--stacktrace)
+          if [ "${{ steps.cfg.outputs.all_abis }}" = "true" ]; then
+            GRADLE_ARGS+=("-Ppulsemedia.allAbis=true")
+          fi
+          if [ "${{ steps.cfg.outputs.build_mode }}" = "release" ]; then
+            ./gradlew assembleRelease "${GRADLE_ARGS[@]}"
+          else
+            ./gradlew assembleDebug "${GRADLE_ARGS[@]}"
+          fi
+
+      - name: Inspect generated APK
+        env:
+          BUILD_MODE: ${{ steps.cfg.outputs.build_mode }}
+          FFMPEG_MODE: ${{ steps.cfg.outputs.ffmpeg_mode }}
+        run: |
+          chmod +x scripts/inspect-apk.sh
+          if [ "$BUILD_MODE" = "release" ]; then
+            APK_PATH="android/native/app/build/outputs/apk/release/app-release.apk"
+          else
+            APK_PATH="android/native/app/build/outputs/apk/debug/app-debug.apk"
+          fi
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Expected APK not found at $APK_PATH"
+            find android/native/app/build/outputs -maxdepth 4 -type f || true
+            exit 1
+          fi
+          INSPECT_ARGS=()
+          if [ "$FFMPEG_MODE" = "lgpl-source" ]; then
+            INSPECT_ARGS+=(--require-ffmpeg)
+          fi
+          ./scripts/inspect-apk.sh "${INSPECT_ARGS[@]}" "$APK_PATH"
+          echo "apk_path=$APK_PATH" >> "$GITHUB_ENV"
+
+      - name: Clean up temporary release keystore
+        if: always() && steps.cfg.outputs.build_mode == 'release'
+        run: rm -f "${{ runner.temp }}/release.jks"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulsemedia-rust-${{ steps.cfg.outputs.build_mode }}-${{ steps.cfg.outputs.ffmpeg_mode }}-${{ steps.cfg.outputs.all_abis == 'true' && 'all-abis' || 'arm64-v8a' }}
+          path: ${{ env.apk_path }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Print failure diagnostics
+        if: failure()
+        run: |
+          echo "=== Failure Diagnostics ==="
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-unset}"
+          rustc --version || true
+          cargo --version || true
+          cargo-ndk --version || true
+          java -version || true
+          cmake --version || true
+          ninja --version || true
+          echo "--- jniLibs contents ---"
+          find android/native/app/src/main/jniLibs -maxdepth 3 -ls 2>/dev/null || echo "(none)"
+          echo "--- ffmpeg-build contents ---"
+          find android/native/ffmpeg-build -maxdepth 4 -ls 2>/dev/null || echo "(none)"
+          echo "--- APK outputs ---"
+          find android/native/app/build/outputs -maxdepth 4 -ls 2>/dev/null || echo "(none)"

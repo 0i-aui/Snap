@@ -1,0 +1,38 @@
+[package]
+name = "pulsemedia-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "pulsemedia_ui"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+app-core.workspace = true
+localization.workspace = true
+storage.workspace = true
+networking.workspace = true
+database.workspace = true
+provider-api.workspace = true
+downloader.workspace = true
+media-engine.workspace = true
+media-player.workspace = true
+android-bridge.workspace = true
+slint.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[features]
+default = []
+# Enable on Android so `android_main(app: slint::android::AndroidApp)` launches Slint UI.
+android-activity = ["slint/backend-android-activity-06"]

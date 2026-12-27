@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">PulseMedia</string>
+    <string name="channel_downloads_name">Downloads</string>
+    <string name="channel_downloads_desc">Active media download progress and controls</string>
+    <string name="channel_playback_name">Media Playback</string>
+    <string name="channel_playback_desc">Background audio playback and lock-screen controls</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_play">Play</string>
+    <string name="action_previous">Previous</string>
+    <string name="action_next">Next</string>
+    <string name="action_stop">Stop</string>
+    <string name="share_chooser_title">Share Media</string>
+</resources>

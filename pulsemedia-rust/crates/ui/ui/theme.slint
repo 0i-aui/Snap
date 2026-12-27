@@ -1,0 +1,19 @@
+export global PulseTheme {
+    in-out property <bool> dark-mode: true;
+    in-out property <bool> is-rtl: false;
+    // 0 = Coral, 1 = Teal, 2 = Amber, 3 = Violet
+    in-out property <int> accent-index: 0;
+
+    out property <color> background: dark-mode ? #0c0e14 : #f5f7fb;
+    out property <color> surface: dark-mode ? #131722 : #ffffff;
+    out property <color> surface-high: dark-mode ? #1b2130 : #e9eef6;
+    out property <color> outline: dark-mode ? #2d364d : #c9d2e3;
+    out property <color> text-primary: dark-mode ? #f2f5fa : #101521;
+    out property <color> text-secondary: dark-mode ? #9aa5bd : #53607a;
+
+    out property <color> primary:
+        accent-index == 1 ? #25d0c3 :
+        accent-index == 2 ? #f59e0b :
+        accent-index == 3 ? #8b5cf6 : #ff4f5e;
+    out property <color> secondary: accent-index == 1 ? #ff4f5e : #25d0c3;
+}
