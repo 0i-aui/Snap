@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import com.snap.downloader.data.TrendingVideo
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,9 +45,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.snap.downloader.download.EngineState
 import com.snap.downloader.i18n.Strings
 import com.snap.downloader.ui.AppViewModel
+import com.snap.downloader.ui.screens.BrowserScreen
 import com.snap.downloader.ui.screens.DownloadsScreen
 import com.snap.downloader.ui.screens.HomeScreen
 import com.snap.downloader.ui.screens.LibraryScreen
+import com.snap.downloader.ui.screens.PlayerScreen
 import com.snap.downloader.ui.screens.QualitySheet
 import com.snap.downloader.ui.screens.SettingsScreen
 import com.snap.downloader.ui.theme.SnapTheme
@@ -98,6 +101,12 @@ class MainActivity : ComponentActivity() {
 
 private enum class Tab { HOME, DOWNLOADS, LIBRARY, SETTINGS }
 
+private sealed interface Route {
+    data object Tabs : Route
+    data object Browser : Route
+    data class Player(val file: File) : Route
+}
+
 @Composable
 private fun SnapRoot(
     vm: AppViewModel,
@@ -112,6 +121,11 @@ private fun SnapRoot(
     val language by vm.language.collectAsStateWithLifecycle()
     val themeMode by vm.themeMode.collectAsStateWithLifecycle()
 
+    val trending by vm.trending.collectAsStateWithLifecycle()
+    val trendingLoading by vm.trendingLoading.collectAsStateWithLifecycle()
+
+    var route by remember { mutableStateOf<Route>(Route.Tabs) }
+    var browserUrl by remember { mutableStateOf("https://m.youtube.com") }
     var tab by remember { mutableStateOf(Tab.HOME) }
     var link by rememberSaveable { mutableStateOf("") }
     var libraryFiles by remember { mutableStateOf(vm.libraryFiles()) }
@@ -125,11 +139,28 @@ private fun SnapRoot(
         }
     }
 
+    LaunchedEffect(Unit) {
+        vm.loadTrending()
+    }
+
     LaunchedEffect(tab, items) {
         if (tab == Tab.LIBRARY) libraryFiles = vm.libraryFiles()
     }
 
-    Scaffold(
+    if (route is Route.Browser) {
+        BrowserScreen(
+            strings = strings,
+            startUrl = browserUrl,
+            onClose = { route = Route.Tabs },
+            onDownload = { url -> vm.probeUrl(url) }
+        )
+    } else if (route is Route.Player) {
+        PlayerScreen(
+            strings = strings,
+            file = (route as Route.Player).file,
+            onClose = { route = Route.Tabs }
+        )
+    } else Scaffold(
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
@@ -171,13 +202,20 @@ private fun SnapRoot(
                 onFetch = { vm.probeUrl(link) },
                 onClear = { link = "" },
                 probing = probing,
+                onBrowse = {
+                    browserUrl = "https://m.youtube.com"
+                    route = Route.Browser
+                },
                 recent = items.takeLast(6).reversed(),
                 onOpenSite = { url ->
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    }
+                    browserUrl = url
+                    route = Route.Browser
                 },
-                onOpenDownloads = { tab = Tab.DOWNLOADS }
+                onOpenDownloads = { tab = Tab.DOWNLOADS },
+                trending = trending,
+                trendingLoading = trendingLoading,
+                onTrendingTap = { video: TrendingVideo -> vm.probeUrl(video.url) },
+                onRetryTrending = { vm.loadTrending(force = true) }
             )
 
             Tab.DOWNLOADS -> DownloadsScreen(
@@ -192,7 +230,7 @@ private fun SnapRoot(
             Tab.LIBRARY -> LibraryScreen(
                 strings = strings,
                 files = libraryFiles,
-                onOpen = { file -> openFile(context, file) },
+                onOpen = { file -> route = Route.Player(file) },
                 onShare = { file -> shareFile(context, file) },
                 onDelete = { file -> pendingDelete = file },
                 onRefresh = { libraryFiles = vm.libraryFiles() }

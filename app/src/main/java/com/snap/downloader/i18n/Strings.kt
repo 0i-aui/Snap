@@ -19,6 +19,9 @@ class Strings(val code: String) {
 
     val linkHint: String get() = t("Paste a video link", "الصق رابط فيديو")
     val fetch: String get() = t("Fetch", "جيب")
+    val browse: String get() = t("Browse", "اتصفح")
+    val trending: String get() = t("Trending", "الأكثر رواجًا")
+    val trendingUnavailable: String get() = t("Trending is unavailable right now.", "الترند مش متاح دلوقتي.")
     val paste: String get() = t("Paste", "لصق")
     val clear: String get() = t("Clear", "مسح")
     val shortcuts: String get() = t("Supported sites", "مواقع مدعومة")

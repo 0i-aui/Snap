@@ -31,7 +31,22 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build debug APKs (arm64-v8a, armeabi-v7a, universal)
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee build.log
+
+      # The job log itself needs admin rights to download from the API, so on failure the
+      # interesting part of the gradle output is copied into the step summary, which is
+      # readable with a plain check-runs request.
+      - name: Publish build output on failure
+        if: failure()
+        run: |
+          {
+            echo '## Gradle output (tail)'
+            echo '```'
+            if [ -f build.log ]; then tail -n 300 build.log; else echo 'no build.log captured'; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload debug APKs
         uses: actions/upload-artifact@v4
