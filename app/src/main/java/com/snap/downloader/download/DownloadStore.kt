@@ -5,6 +5,8 @@ import java.io.File
 /** Tiny JSON-backed store for the queue; the app keeps state in memory and mirrors it here. */
 class DownloadStore(private val file: File) {
 
+    fun file(): File = file
+
     fun load(): List<DownloadItem> {
         if (!file.exists()) return emptyList()
         val raw = runCatching { file.readText() }.getOrElse { "" }

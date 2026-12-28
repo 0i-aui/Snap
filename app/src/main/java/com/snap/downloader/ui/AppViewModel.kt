@@ -98,6 +98,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun ytDlpVersion(): String = SnapDownloader.ytDlpVersion(getApplication())
 
+    fun coreLabel(): String = SnapDownloader.coreLabel()
+
     fun deleteFile(file: File): Boolean = runCatching { file.delete() }.getOrDefault(false)
 
     companion object {

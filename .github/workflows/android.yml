@@ -30,6 +30,24 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi
+
+      - name: Install Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
+
+      - name: Test the Rust core
+        run: cargo test --release --manifest-path rust/snapcore/Cargo.toml
+
+      - name: Build the Rust core for both ABIs
+        run: |
+          set -o pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          bash ./scripts/build-rust-core.sh 2>&1 | tee rust-build.log
+
       - name: Build debug APKs (arm64-v8a, armeabi-v7a, universal)
         run: |
           set -o pipefail
@@ -44,7 +62,9 @@ jobs:
           {
             echo '## Gradle output (tail)'
             echo '```'
-            if [ -f build.log ]; then tail -n 300 build.log; else echo 'no build.log captured'; fi
+            if [ -f build.log ]; then echo '--- gradle ---'; tail -n 200 build.log; fi
+            if [ -f rust-build.log ]; then echo '--- rust core ---'; tail -n 120 rust-build.log; fi
+            if [ ! -f build.log ] && [ ! -f rust-build.log ]; then echo 'no logs captured'; fi
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

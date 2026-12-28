@@ -66,6 +66,7 @@ class Strings(val code: String) {
     val systemTheme: String get() = t("Follow system", "حسب النظام")
     val storage: String get() = t("Saved to", "بيتحفظ في")
     val engineVersion: String get() = t("yt-dlp version", "إصدار yt-dlp")
+    val coreEngine: String get() = t("Rust core", "نواة Rust")
     val abis: String get() = t("Build targets", "الأجهزة المدعومة")
 
     val deleteConfirm: String get() = t("Delete this file?", "تمسح الملف ده؟")

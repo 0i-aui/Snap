@@ -27,6 +27,7 @@ fun SettingsScreen(
     onThemeMode: (String) -> Unit,
     storagePath: String,
     ytDlpVersion: String,
+    coreLabel: String,
     abis: String
 ) {
     Column(
@@ -76,6 +77,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(24.dp))
         InfoRow(strings.storage, storagePath)
         InfoRow(strings.engineVersion, ytDlpVersion)
+        InfoRow(strings.coreEngine, coreLabel)
         InfoRow(strings.abis, abis)
         Spacer(Modifier.height(24.dp))
     }

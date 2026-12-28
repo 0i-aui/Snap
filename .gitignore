@@ -20,3 +20,7 @@ debug.keystore
 
 # Local machine config
 local.properties
+
+# Rust core build output
+rust/snapcore/target/
+app/src/main/jniLibs/
