@@ -1,14 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PulseMedia</string>
-    <string name="share_window_label">PulseMedia Download</string>
-    <string name="notif_channel_downloads">Downloads</string>
-    <string name="notif_channel_downloads_desc">Active media download progress and completion alerts</string>
-    <string name="notif_channel_playback">Audio Playback</string>
-    <string name="notif_channel_playback_desc">Background audio playback controls</string>
-    <string name="action_play_pause">Play or pause</string>
-    <string name="action_next">Next</string>
-    <string name="action_prev">Previous</string>
-    <string name="action_stop">Stop</string>
-    <string name="error_invalid_url">Please enter a valid HTTPS media URL.</string>
-    <string name="error_network_unavailable">Network connection unavailable.</string>
+    <string name="app_name">Snap</string>
+    <string name="download_channel_name">Downloads</string>
+    <string name="download_channel_description">Keeps a download running while Snap is in the background</string>
 </resources>

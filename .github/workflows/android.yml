@@ -27,36 +27,22 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Ensure debug keystore exists
-        run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -dname "CN=Android Debug,O=Android,C=US" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000
-          fi
-
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
-      - name: Build Debug APK
+      - name: Build debug APKs (arm64-v8a, armeabi-v7a, universal)
         run: ./gradlew :app:assembleDebug --stacktrace
 
-      - name: Upload Debug APK
+      - name: Upload debug APKs
         uses: actions/upload-artifact@v4
         with:
-          name: snap-debug-apk
+          name: snap-debug-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Rename APK with tag
+      - name: Rename universal APK with tag
         if: startsWith(github.ref, 'refs/tags/v')
-        run: cp app/build/outputs/apk/debug/app-debug.apk "Snap-${{ github.ref_name }}.apk"
+        run: cp app/build/outputs/apk/debug/app-universal-debug.apk "Snap-${{ github.ref_name }}.apk"
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
