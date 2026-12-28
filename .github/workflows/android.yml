@@ -75,14 +75,44 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Rename universal APK with tag
+      - name: Prepare release assets
         if: startsWith(github.ref, 'refs/tags/v')
-        run: cp app/build/outputs/apk/debug/app-universal-debug.apk "Snap-${{ github.ref_name }}.apk"
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            base="$(basename "$apk" .apk)"      # app-arm64-v8a-debug
+            abi="${base#app-}"                  # arm64-v8a-debug
+            abi="${abi%-debug}"                 # arm64-v8a
+            cp "$apk" "release/Snap-${{ github.ref_name }}-${abi}.apk"
+          done
+          ls -la release
+          count="$(ls release/*.apk | wc -l)"
+          if [ "$count" -ne 3 ]; then
+            echo "expected 3 APKs, found $count" >&2
+            exit 1
+          fi
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: Snap ${{ github.ref_name }}
-          generate_release_notes: true
-          files: Snap-${{ github.ref_name }}.apk
+          draft: false
+          prerelease: true
+          files: release/*.apk
+          body: |
+            ## English
+
+            Debug-signed, untested build. Nothing in this app has run on a device yet: no real
+            download, no ffmpeg merge of video and audio, no pause/resume across process death,
+            no RTL layout on screen. The built-in browser cannot pass logins to the downloader,
+            so pages that require a login will fail. Do not treat this as working, tested or
+            stable software.
+
+            ## العربية
+
+            نسخة موقّعة بمفتاح الديبج وغير مُختبرة. لم يُشغَّل التطبيق على جهاز فعلي بعد: لا يوجد
+            تحميل حقيقي، ولا دمج للفيديو والصوت عبر ffmpeg، ولا إيقاف واستكمال بعد إغلاق التطبيق،
+            ولا واجهة RTL على الشاشة. المتصفح المدمج لا يمرّر تسجيل الدخول إلى المحمّل، لذا
+            الصفحات التي تحتاج حسابًا ستفشل. لا تعتبر هذه النسخة تعمل أو مُختبرة أو مستقرة.
