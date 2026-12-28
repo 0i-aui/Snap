@@ -3,6 +3,7 @@ package com.snap.downloader.download
 import android.content.Context
 import android.os.Environment
 import android.util.Log
+import com.snap.downloader.core.NativeCore
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -65,6 +66,7 @@ object SnapDownloader {
 
     @Volatile private var context: Context? = null
     @Volatile private var store: DownloadStore? = null
+    @Volatile private var nativeCore = false
     private val userPaused = mutableSetOf<String>()
     private var runner: Job? = null
     private var booted = false
@@ -76,8 +78,15 @@ object SnapDownloader {
         context = ctx
         val diskStore = DownloadStore(File(ctx.filesDir, "downloads.json"))
         store = diskStore
+        nativeCore = NativeCore.available &&
+            runCatching { NativeCore.init(diskStore.file().absolutePath) }.getOrDefault(false)
         scope.launch {
-            _items.value = diskStore.load().map { item ->
+            val restored = if (nativeCore) {
+                runCatching { DownloadItem.listFromJson(NativeCore.loadQueue()) }.getOrDefault(emptyList())
+            } else {
+                diskStore.load()
+            }
+            _items.value = restored.map { item ->
                 if (item.state == DownloadState.RUNNING || item.state == DownloadState.QUEUED) {
                     item.copy(state = DownloadState.PAUSED)
                 } else {
@@ -107,6 +116,8 @@ object SnapDownloader {
         if (!base.exists()) base.mkdirs()
         return base
     }
+
+    fun coreLabel(): String = NativeCore.label()
 
     fun ytDlpVersion(ctx: Context): String = runCatching {
         YoutubeDL.getInstance().versionName(ctx) ?: "unknown"
@@ -245,7 +256,7 @@ object SnapDownloader {
             addOption("--no-mtime")
             addOption("--newline")
             addOption("--continue")
-            addOption("-o", File(targetDir, "%(title).120B [%(id)s].%(ext)s").absolutePath)
+            addOption("-o", File(targetDir, outputName(item)).absolutePath)
             addOption("-f", item.formatSelector)
             if (item.audioOnly) {
                 addOption("-x")
@@ -317,6 +328,18 @@ object SnapDownloader {
     private fun persist() {
         val target = store ?: return
         val snapshot = _items.value
-        scope.launch { target.save(snapshot) }
+        scope.launch {
+            val written = nativeCore &&
+                runCatching { NativeCore.saveQueue(DownloadItem.listToJson(snapshot)) }.getOrDefault(false)
+            if (!written) target.save(snapshot)
+        }
+    }
+
+    /** File name for a finished download, decided by the Rust core when it is present. */
+    private fun outputName(item: DownloadItem): String {
+        if (!nativeCore) return "%(title).120B [%(id)s].%(ext)s"
+        val safe = runCatching { NativeCore.fileName(item.title, "") }.getOrDefault("")
+        if (safe.isBlank()) return "%(title).120B [%(id)s].%(ext)s"
+        return "$safe [${item.id.take(8)}].%(ext)s"
     }
 }

@@ -30,6 +30,23 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi
+
+      - name: Install Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
+
+      - name: Test the Rust core
+        run: cargo test --release --manifest-path rust/snapcore/Cargo.toml
+
+      - name: Build the Rust core for both ABIs
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./scripts/build-rust-core.sh
+
       - name: Build debug APKs (arm64-v8a, armeabi-v7a, universal)
         run: |
           set -o pipefail

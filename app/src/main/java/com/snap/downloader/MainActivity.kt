@@ -244,6 +244,7 @@ private fun SnapRoot(
                 onThemeMode = { vm.setThemeMode(it) },
                 storagePath = vm.storagePath(),
                 ytDlpVersion = vm.ytDlpVersion(),
+                coreLabel = vm.coreLabel(),
                 abis = "arm64-v8a · armeabi-v7a"
             )
         }
