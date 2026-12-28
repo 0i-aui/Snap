@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.snap.downloader.data.TrendingFeed
+import com.snap.downloader.data.TrendingVideo
 import com.snap.downloader.download.DownloadItem
 import com.snap.downloader.download.ProbeResult
 import com.snap.downloader.download.QualityChoice
@@ -27,6 +29,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _themeMode = MutableStateFlow(prefs.getString(KEY_THEME, "dark") ?: "dark")
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
 
+    private val _trending = MutableStateFlow<List<TrendingVideo>>(emptyList())
+    val trending: StateFlow<List<TrendingVideo>> = _trending.asStateFlow()
+
+    private val _trendingLoading = MutableStateFlow(false)
+    val trendingLoading: StateFlow<Boolean> = _trendingLoading.asStateFlow()
+
+    private var trendingLoaded = false
+
     private val _probe = MutableStateFlow<ProbeResult?>(null)
     val probe: StateFlow<ProbeResult?> = _probe.asStateFlow()
 
@@ -41,6 +51,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: String) {
         _themeMode.value = mode
         prefs.edit().putString(KEY_THEME, mode).apply()
+    }
+
+    fun loadTrending(force: Boolean = false) {
+        if (_trendingLoading.value) return
+        if (trendingLoaded && !force) return
+        _trendingLoading.value = true
+        viewModelScope.launch {
+            val loaded = TrendingFeed.load()
+            _trending.value = loaded
+            trendingLoaded = loaded.isNotEmpty()
+            _trendingLoading.value = false
+        }
     }
 
     fun probeUrl(url: String) {
